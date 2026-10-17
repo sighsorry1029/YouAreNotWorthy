@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.10
+
+- Extend Path of Valheiman compatibility for the world records used in 5.0.3: Warden and Power altar placement, azurite vein placement, Blight scheduling, and the starting path altar.
+- Preserve shared monolith reward and siege records, salvage map markers, world combat setup, and world-first loot bonuses. Handle bare-name queries as well as valued writes where PoV uses both.
+- Keep PoV's individual progression and altar discoveries, YNW's personal boss progression, public API v2 and save formats unchanged. Only identified world keys are reserved; no PoV dependency is added. Update YNW on the host/server and clients.
+- Add regression checks for the new world keys, similarly named personal keys, valued records and rejection of shared keys as personal requirements.
+- Existing saves are not migrated or repaired. Back up affected worlds before loading: missing Warden placement records can cause PoV to place altars again even when older objects exist. Duplicate altar cleanup and reconstruction of blocked world records require separate inspection.
+
 ## 1.0.9
 
 - Fix Path of Valheiman 4.10.1 world records being blocked or converted into personal keys: monolith layout, placement, reset, completion and cooldowns, plus runestone discovery, dungeon completion and legacy place records.

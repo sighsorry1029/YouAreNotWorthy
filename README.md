@@ -163,18 +163,33 @@ manual, and Vegvisir-created saved pins are unaffected.
 
 ## Path of Valheiman compatibility
 
-YNW preserves Path of Valheiman 4.10.1's shared world records: monolith layout,
-placement, cleanup/reset markers, completion and cooldowns; runestone discoveries;
-and dungeon completion, including legacy place records and world totals. These
-keys use the game's world storage and synchronization instead of nearby personal
-key grants. PoV's character level, skill tree and native personal records remain
-unchanged; supported boss keys still follow YNW's personal progression.
+YNW preserves the shared world records reviewed in Path of Valheiman 4.10.1 and
+5.0.3. These keys use the game's world storage and synchronization instead of
+nearby personal key grants. They cover monoliths, runestones, dungeons, Warden and
+Power altars, azurite vein placement, Blight scheduling, salvage map markers,
+world combat setup, the starting path altar, and world-first loot bonuses.
+PoV's character level, skill tree, native personal records and individual altar
+discoveries remain unchanged; supported boss keys still follow YNW's personal
+progression.
 
 The exceptions cover `pov_monolith_placed_2`, its `pov_monolith_placed_2_` prefix,
 `pov_monolith_layout_1_`, `pov_monolith_reset_1`, the three
 `pov_monolith_start_clearance_1/2/3` keys, and the `pov_mono_won_`,
 `pov_mono_cooldown_`, `pov_rune_`, `pov_dng_` and `pov_poi_` prefixes.
-Other `pov_` keys are not automatically reserved. No PoV dependency is required.
+The 5.0.3 review adds:
+
+- Exact markers: `pov_warden_altars_done_2`, `pov_vcombat`, `pt_path_altar` and
+  `pt_path_altar_moved1`.
+- Placement prefixes: `pov_warden_altars_2_`, `pov_azurite_veins_4_`,
+  `pov_power_altars_1_` and `pov_power_at_` (including `pov_power_at_done_1`).
+- World progression and map prefixes: `pov_blight_since_`, `pov_blight_week_`,
+  `pov_mono_drained_`, `pov_mono_siege_`, `pov_salvage_`, `pov_sunk_` and
+  `pt_loot_first_`.
+
+Other `pov_`/`pt_` names are not automatically reserved. PoV's valued records
+`pov_mpower_`, `pov_mono_gen_` and `pov_dngk_` already work through valued writes
+and out-value/list queries. Its legacy `pov_warden_altar_1_` records remain readable
+through the world-key list. No PoV dependency is required.
 
 These shared keys cannot be configured as personal requirements in
 `progression.yml` or `locations.yml`. The public API remains version 2 and returns
@@ -184,6 +199,9 @@ Existing character records are not deleted or promoted to world records. This
 patch does not reconstruct world writes blocked by earlier YNW versions. Back up
 an affected world before loading it: if `pov_monolith_reset_1` is absent, PoV's
 own first-run cleanup can remove existing world monolith completion records.
+Missing Warden placement records can also cause PoV to place altars again even
+when older altar objects exist. This patch does not reconstruct those records
+or remove duplicate altars; existing-world repair is a separate operation.
 
 ## Mod integration API
 

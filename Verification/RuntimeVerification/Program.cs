@@ -294,8 +294,9 @@ internal static class Program
 
     private static void VerifyPathOfValheimanKeys(Assembly plugin, Type index, MethodInfo shared)
     {
-        // Examples from PoV 4.10.1's world writers/readers, including a layout
-        // larger than the diagnostic key observer's 256-character limit.
+        // Examples from PoV 4.10.1/5.0.3 world writers/readers, including a layout
+        // larger than the diagnostic key observer's 256-character limit. Valued
+        // writes and bare Boolean queries must agree where PoV uses both.
         string[] worldKeys =
         {
             "pov_monolith_placed_2", "pov_monolith_placed_2_125_600",
@@ -308,7 +309,20 @@ internal static class Program
             "pov_rune_-120_300", "pov_rune_total", "pov_rune_total 12",
             "pov_dng_-120_300", "pov_dng_total", "pov_dng_total 10",
             "pov_poi_-120_300", "pov_poi_total", "pov_poi_total 8",
-            "  POV_MONO_WON_-120_300  "
+            "  POV_MONO_WON_-120_300  ",
+            "pov_warden_altars_2_-120_300", "pov_warden_altars_done_2",
+            "pov_azurite_veins_4_8_12_120_100_50",
+            "pov_power_altars_1_3", "pov_power_at_-120_300", "pov_power_at_done_1",
+            "pov_blight_since_10", "pov_blight_week_2",
+            "pov_mono_drained_-120_300", "pov_mono_siege_-120_300",
+            "pov_mono_siege_-120_300 1234567.5",
+            "pov_salvage_-120_300", "pov_sunk_-120_300",
+            "pov_vcombat", "pov_vcombat 1",
+            "pt_path_altar", "pt_path_altar_moved1", "pt_loot_first_eikthyr-jewel",
+            "  POV_WARDEN_ALTARS_DONE_2  ", "  PT_LOOT_FIRST_RUNGARD-HEART  ",
+            // These already work via valued writes and out-string/list reads;
+            // preserving them does not require reserving their bare names.
+            "pov_mpower_0 3", "pov_mono_gen_-120_300 1", "pov_dngk_-120_300 dungeon-generic"
         };
         MethodInfo register = ExactMethod(index, "TryRegisterPersonalKey", typeof(string), typeof(string).MakeByRefType());
         MethodInfo resolve = ExactMethod(index, "TryResolvePersonalKey", typeof(string), typeof(string).MakeByRefType());
@@ -326,7 +340,13 @@ internal static class Program
             "pov_custom_progress", "pov_monolith_custom", "pov_monolith_placed_20",
             "pov_monolith_layout_10_100,200", "pov_monolith_reset_10", "pov_monolith_start_clearance_30",
             "pov_mono_wonder", "pov_runequest", "pov_dngquest", "pov_poiquest",
-            "pt.mono.100_200", "pt.guard.100_200", "defeated_eikthyr", "defeated_frozenking_p3"
+            "pov_warden_altars_20_100_200", "pov_warden_altars_done_20",
+            "pov_azurite_veins_40_8_12", "pov_power_altars_10_3", "pov_power_atlas",
+            "pov_blight_weekly_1", "pov_blight_sincequest", "pov_mono_drainedquest",
+            "pov_mono_sieges_1", "pov_salvagequest", "pov_sunken_1", "pov_vcombat_extra",
+            "pt_path_altar_other", "pt_path_altar_moved10", "pt_loot_firstborn",
+            "pt.mono.100_200", "pt.guard.100_200", "pt_power_altars", "pt_warden_altars",
+            "defeated_eikthyr", "defeated_frozenking_p3"
         })
         {
             Check("PoV exemption stays scoped: " + key, !(bool)shared.Invoke(null, new object[] { key })
@@ -337,13 +357,17 @@ internal static class Program
         object config = Activator.CreateInstance(plugin.GetType("YouAreNotWorthy.ProgressionConfig", true), nonPublic: true);
         Type ruleType = plugin.GetType("YouAreNotWorthy.DefeatKeyRule", true);
         object rule = Activator.CreateInstance(ruleType, nonPublic: true);
-        ruleType.GetProperty("Key", All).SetValue(rule, "pov_monolith_reset_1");
         ((IList)config.GetType().GetProperty("DefeatKeys", All).GetValue(config)).Add(rule);
-        bool rejected = false;
-        try { index.GetMethod("ValidateConfiguration", All).Invoke(null, new[] { config }); }
-        catch (TargetInvocationException exception) when (exception.InnerException is InvalidOperationException)
-        { rejected = true; }
-        Check("PoV world marker rejected as a configured personal key", rejected);
+        foreach (string key in new[] { "pov_monolith_reset_1", "pov_warden_altars_done_2",
+            "pov_mono_siege_-120_300", "pt_path_altar", "pt_loot_first_eikthyr-jewel" })
+        {
+            ruleType.GetProperty("Key", All).SetValue(rule, key);
+            bool rejected = false;
+            try { index.GetMethod("ValidateConfiguration", All).Invoke(null, new[] { config }); }
+            catch (TargetInvocationException exception) when (exception.InnerException is InvalidOperationException)
+            { rejected = true; }
+            Check("PoV world marker rejected as a configured personal key: " + key, rejected);
+        }
     }
 
     private static void VerifyPatchTargets(Assembly plugin)

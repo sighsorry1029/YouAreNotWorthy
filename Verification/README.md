@@ -10,7 +10,8 @@ plugin project and release package.
 
 Requirements: a .NET SDK that supports targeting .NET 8, the .NET 8 runtime,
 the plugin DLL and its dependencies, and a Valheim
-installation with the original `valheim_Data/Managed/assembly_valheim.dll` (Valheim 1.0.7).
+installation with the original `valheim_Data/Managed/assembly_valheim.dll` for
+the game version being checked.
 The project reads `../../environment.props`. Command-line MSBuild properties
 override its values, so a clean checkout does not need a machine-specific source
 edit. `CorlibPath` overrides the Managed compile-reference directory.
@@ -53,9 +54,13 @@ plugin DLLs first and use the same game installation for both runs.
 - Personal/shared key classification, embedded default YAML validation/index compilation,
   the same read-only checks for the selected game's local progression.yml when present, and the
   1.0 spawn precheck followed by refusal when no eligible player exists.
-- PoV 4.10.1 world-key classification and refusal of personal registration,
-  including long layouts, bare cooldown/total queries, casing, similarly named
+- PoV 4.10.1/5.0.3 world-key classification and refusal of personal registration,
+  including altar/vein placement, Blight scheduling, monolith rewards/sieges,
+  salvage pins, combat setup and first-drop markers. Cases include long layouts,
+  bare cooldown/siege/combat/total queries, casing, version/prefix boundaries,
   unrelated personal keys, and rejection as a configured personal defeat key.
+  Existing valued-only monster-power, monolith-generation and dungeon-kind
+  writes are also preserved without broad namespace exceptions.
   These checks do not invoke the Get/Set Harmony prefixes: their diagnostic
   observer requires Unity's native clock. World storage, RPC synchronization,
   PoV rewards and existing-save recovery still require game verification.
@@ -114,6 +119,13 @@ save and public API compatibility; repeated requests and inventory quantity
 conservation, including disconnects and owner changes. The tier cases do not
 test runtime graph discovery, native prefab equality, cache invalidation,
 concurrent changes, or every cyclic graph.
+
+For PoV 5.0.3, check initial world placement and save/restart on a dedicated
+server, shared coordinate synchronization with two clients, individual altar
+discoveries and boss progress, azurite respawn, Blight scheduling, monolith
+points/siege cleanup, salvage pin cleanup, combat-setting persistence, and
+world-first loot bonuses. Missing keys and duplicate Warden altars in an already
+affected save need separate inspection; these checks do not repair that save.
 
 ## Console command lifecycle checks
 

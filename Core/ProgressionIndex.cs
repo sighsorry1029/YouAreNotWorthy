@@ -24,12 +24,16 @@ internal static class ProgressionIndex
         "season_fall",
         "season_summer",
         "season_spring",
-        // Path of Valheiman 4.10.1 server placement and one-time cleanup markers.
+        // Path of Valheiman server placement, cleanup and world-setting markers.
         "pov_monolith_placed_2",
         "pov_monolith_reset_1",
         "pov_monolith_start_clearance_1",
         "pov_monolith_start_clearance_2",
-        "pov_monolith_start_clearance_3"
+        "pov_monolith_start_clearance_3",
+        "pov_warden_altars_done_2",
+        "pov_vcombat",
+        "pt_path_altar",
+        "pt_path_altar_moved1"
     };
 
     private sealed class IndexState
@@ -171,15 +175,29 @@ internal static class ProgressionIndex
         }
 
         // PoV reads these world records through both GetGlobalKey overloads and
-        // GetGlobalKeys. Keep bare-name queries shared too (cooldown/total writes
-        // have values). Its separate native character records remain untouched.
+        // GetGlobalKeys. Keep bare-name queries shared too (cooldown, siege and
+        // total writes have values). These are reviewed 4.10.1/5.0.3 world
+        // families, not all pov_/pt_ names; native character records stay separate.
         if (normalizedKey.StartsWith("pov_monolith_placed_2_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_monolith_layout_1_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_mono_won_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_mono_cooldown_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_mono_drained_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_mono_siege_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_rune_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_dng_", StringComparison.Ordinal)
-            || normalizedKey.StartsWith("pov_poi_", StringComparison.Ordinal))
+            || normalizedKey.StartsWith("pov_poi_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_warden_altars_2_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_azurite_veins_4_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_power_altars_1_", StringComparison.Ordinal)
+            // The power-at family includes coordinates and its publication marker.
+            || normalizedKey.StartsWith("pov_power_at_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_blight_since_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_blight_week_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_salvage_", StringComparison.Ordinal)
+            || normalizedKey.StartsWith("pov_sunk_", StringComparison.Ordinal)
+            // PoV's first-drop multiplier is consumed per world, not per character.
+            || normalizedKey.StartsWith("pt_loot_first_", StringComparison.Ordinal))
         {
             return true;
         }
