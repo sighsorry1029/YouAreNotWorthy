@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Reduce overhead in shared world-option queries used by creature AI and building checks. Known shared enum keys now pass directly to the game's lookup without repeated string conversion, observation or classification.
+- Reuse resolved personal-key names and classify creature spawn requirements once per check, reducing duplicate work without adding persistent caches.
+- Preserve personal progression, Path of Valheiman shared-key compatibility, spawn safeguards, public API v2, configuration and save formats. Update YNW on the host/server and clients.
+- Add isolated regression checks for enum and string queries, canonical key names, the key reference catalog, and shared/personal spawn conditions. FPS gains have not been measured in-game.
+
 ## 1.0.10
 
 - Extend Path of Valheiman compatibility for the world records used in 5.0.3: Warden and Power altar placement, azurite vein placement, Blight scheduling, and the starting path altar.

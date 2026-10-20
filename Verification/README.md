@@ -61,9 +61,23 @@ plugin DLLs first and use the same game installation for both runs.
   unrelated personal keys, and rejection as a configured personal defeat key.
   Existing valued-only monster-power, monolith-generation and dungeon-kind
   writes are also preserved without broad namespace exceptions.
-  These checks do not invoke the Get/Set Harmony prefixes: their diagnostic
-  observer requires Unity's native clock. World storage, RPC synchronization,
-  PoV rewards and existing-save recovery still require game verification.
+  These classification checks do not invoke the Get/Set Harmony prefixes.
+  World storage, RPC synchronization, PoV rewards and existing-save recovery
+  still require game verification.
+- Global-key query routing through re-emitted IL from the built YNW prefixes.
+  Every defined enum is checked for personal/shared routing and preservation of
+  the original result on passthrough. Undefined numeric values retain the
+  observed fallback. Personal string cases check canonical spelling and both
+  present/missing results; shared/value-bearing/empty strings retain passthrough.
+  The enum reference catalog is also checked independently of observations.
+  The diagnostic observer, player lookup and local-player field are substituted
+  in this isolated test; no Unity clock or real character is accessed.
+- CreatureSpawner condition routing through re-emitted YNW helper/prefix IL.
+  Required/blocking personal and shared combinations check native delegation,
+  shared-condition short-circuits, canonical key forwarding, and the independent
+  direct Spawn guard (including preservation/clearing of its result).
+  World reads, transform access and player eligibility are substituted; key
+  classification and the routing decisions use the built plugin's code.
 - Static Harmony targets (including merged ServerSync), dynamic YNW target
   factories, named arguments and injected field existence. Two optional
   InventorySlots hooks are explicitly skipped by the standalone verifier.
@@ -104,6 +118,10 @@ with signature-compatible stubs that return defaults. No gameplay behavior is
 inferred from those stubs. The small decoder handles the installed targets; it
 is not a general-purpose replacement for Harmony's patch pipeline and rejects
 unsupported forms such as `calli`.
+The YNW query tests separately execute re-emitted plugin methods with the
+explicit boundary substitutions above. They do not measure frame time or
+verify actual player eligibility, network ownership, Unity object lifetime,
+diagnostic file writing, or exception logging in the game.
 
 This run does not call plugin Awake/PatchAll, combine patches from other mods,
 test Harmony priority/order/finalizers, or execute Unity's Mono/native runtime.

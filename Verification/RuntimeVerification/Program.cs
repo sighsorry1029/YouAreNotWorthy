@@ -181,6 +181,8 @@ internal static class Program
             Path.Combine(OriginalManagedPath, "assembly_valheim.dll"), StringComparison.OrdinalIgnoreCase));
         System.Console.WriteLine("[INFO] original game assembly: " + typeof(Player).Assembly.Location);
         VerifyConfiguration(plugin);
+        VerifyGlobalKeyQueries(plugin);
+        VerifyCreatureConditionQueries(plugin);
         VerifyItemUseApi(plugin);
         VerifyPatchTargets(plugin);
 
@@ -251,6 +253,277 @@ internal static class Program
         ConsoleCommandVerification.Run(plugin, Check);
         System.Console.WriteLine("[PASS] all managed tier, reflection, pattern-count, transpiler-output, and dynamic IL/JIT checks passed");
         return 0;
+    }
+
+    private delegate bool EnumKeyPrefix(GlobalKeys key, ref bool result);
+    private delegate bool StringKeyPrefix(string key, ref bool result);
+    private static int ObservedQueryCount;
+    private static int NativeQueryCount;
+    private static string QueriedNativeKey;
+    private static bool NativeQueryResult;
+
+    private static void ObserveQueryStub(string key)
+    {
+        ObservedQueryCount++;
+    }
+
+    private static bool NativeKeyQueryStub(Player player, string key)
+    {
+        NativeQueryCount++;
+        QueriedNativeKey = key;
+        return NativeQueryResult;
+    }
+
+    private static DynamicMethod ReemitForChecks(
+        MethodInfo method, params (MethodInfo Original, MethodInfo Replacement)[] replacements)
+    {
+        DecodedMethod decoded = IlDecoder.Decode(method);
+        foreach (CodeInstruction instruction in decoded.Instructions)
+        {
+            // Avoid Player's Unity-dependent static initializer. These tests
+            // substitute the character lookup and do not inspect a real player.
+            if (instruction.opcode == OpCodes.Ldsfld
+                && instruction.operand is FieldInfo field
+                && field.DeclaringType == typeof(Player) && field.Name == "m_localPlayer")
+            {
+                instruction.opcode = OpCodes.Ldnull;
+                instruction.operand = null;
+            }
+            foreach (var replacement in replacements)
+                if (instruction.Calls(replacement.Original))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = replacement.Replacement;
+                }
+        }
+        EmitAndJit(decoded, decoded.Instructions);
+        return decoded.Method;
+    }
+
+    private static void VerifyGlobalKeyQueries(Assembly plugin)
+    {
+        Type patches = plugin.GetType("YouAreNotWorthy.ZoneSystem_GetGlobalKey_Patches", true);
+        Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
+        Type writer = plugin.GetType("YouAreNotWorthy.KeyReferenceWriter", true);
+        MethodInfo sharedString = ExactMethod(index, "IsSharedWorldKey", typeof(string));
+        MethodInfo evaluate = ExactMethod(patches, "Evaluate", typeof(string), typeof(bool).MakeByRefType());
+        DynamicMethod isolatedEvaluate = ReemitForChecks(evaluate,
+            (ExactMethod(writer, "ObserveGlobalKey", typeof(string)),
+                typeof(Program).GetMethod(nameof(ObserveQueryStub), All)),
+            (ExactMethod(plugin.GetType("YouAreNotWorthy.PlayerKeys", true), "HasNativeKey",
+                    typeof(Player), typeof(string)),
+                typeof(Program).GetMethod(nameof(NativeKeyQueryStub), All)));
+        var enumPrefix = (EnumKeyPrefix)ReemitForChecks(ExactMethod(patches, "GlobalKeysPrefix",
+            typeof(GlobalKeys), typeof(bool).MakeByRefType()),
+            (evaluate, isolatedEvaluate)).CreateDelegate(typeof(EnumKeyPrefix));
+        var stringPrefix = (StringKeyPrefix)ReemitForChecks(ExactMethod(patches, "StringPrefix",
+            typeof(string), typeof(bool).MakeByRefType()),
+            (evaluate, isolatedEvaluate)).CreateDelegate(typeof(StringKeyPrefix));
+        var personalEnums = new HashSet<GlobalKeys>
+        {
+            GlobalKeys.defeated_eikthyr, GlobalKeys.defeated_dragon, GlobalKeys.defeated_goblinking,
+            GlobalKeys.defeated_gdking, GlobalKeys.defeated_bonemass, GlobalKeys.StoneCircle,
+            GlobalKeys.KilledTroll, GlobalKeys.killed_surtling, GlobalKeys.KilledBat
+        };
+
+        // Re-emit the built prefix IL using the existing verifier. Substitute
+        // only the observer and character lookup; classification is the real code.
+        // This checks routing, not Unity's clock, player state or Harmony detours.
+        {
+            foreach (GlobalKeys key in Enum.GetValues(typeof(GlobalKeys)))
+            {
+                bool personal = personalEnums.Contains(key);
+                Check("enum/string classification agrees: " + key,
+                    (bool)sharedString.Invoke(null, new object[] { key.ToString() }) == !personal);
+                foreach (bool nativeValue in new[] { false, true })
+                {
+                    ResetQuery(nativeValue);
+                    bool result = !nativeValue;
+                    bool runOriginal = enumPrefix(key, ref result);
+                    Check("enum query preserves routing and result: " + key + "/" + nativeValue,
+                        runOriginal == !personal && result == (personal ? nativeValue : !nativeValue)
+                        && NativeQueryCount == (personal ? 1 : 0)
+                        && ObservedQueryCount == (personal ? 1 : 0)
+                        && (!personal || QueriedNativeKey == key.ToString()));
+                }
+            }
+
+            foreach (GlobalKeys key in new[] { (GlobalKeys)(-1), (GlobalKeys)int.MinValue,
+                         (GlobalKeys)((int)GlobalKeys.Count + 1), (GlobalKeys)int.MaxValue })
+            {
+                bool shared = (bool)sharedString.Invoke(null, new object[] { key.ToString() });
+                ResetQuery(true);
+                bool result = false;
+                Check("undefined enum retains observed fallback: " + key,
+                    enumPrefix(key, ref result) == shared && ObservedQueryCount == 1
+                    && NativeQueryCount == (shared ? 0 : 1) && result == !shared);
+            }
+
+            foreach ((string key, string canonical) in new[]
+                     {
+                         (" DeFeAtEd_EiKtHyR ", "defeated_eikthyr"),
+                         ("YNW_Verification_Custom", "YNW_Verification_Custom"),
+                         ("ynw_verification_custom", "YNW_Verification_Custom")
+                     })
+            {
+                foreach (bool nativeValue in new[] { false, true })
+                {
+                    ResetQuery(nativeValue);
+                    bool result = !nativeValue;
+                    Check("personal string preserves canonical key: " + key + "/" + nativeValue,
+                        !stringPrefix(key, ref result) && result == nativeValue
+                        && NativeQueryCount == 1 && QueriedNativeKey == canonical && ObservedQueryCount == 1);
+                }
+            }
+
+            foreach (string key in new[] { null, "", " ", " PassiveMobs ", "ResourceRate 2",
+                         "season_winter", "pov_power_at_done_1", "pov_mono_cooldown_123 456" })
+            {
+                foreach (bool initial in new[] { false, true })
+                {
+                    ResetQuery(false);
+                    bool result = initial;
+                    Check("shared/empty string preserves original result: " + key + "/" + initial,
+                        stringPrefix(key, ref result) && result == initial
+                        && NativeQueryCount == 0 && ObservedQueryCount == 1);
+                }
+            }
+
+            MethodInfo addEnums = writer.GetMethod("AddEnumGlobalKeys", All);
+            var catalog = (IDictionary)Activator.CreateInstance(addEnums.GetParameters()[0].ParameterType);
+            addEnums.Invoke(null, new object[] { catalog });
+            foreach (GlobalKeys key in Enum.GetValues(typeof(GlobalKeys)))
+                Check("enum reference is independent of query observations: " + key,
+                    catalog.Contains(key.ToString().ToLowerInvariant())
+                    == (key != GlobalKeys.NonServerOption && key != GlobalKeys.Count));
+        }
+        static void ResetQuery(bool nativeValue)
+        {
+            ObservedQueryCount = NativeQueryCount = 0;
+            QueriedNativeKey = null;
+            NativeQueryResult = nativeValue;
+        }
+    }
+
+    private delegate bool CreatureCheckPrefix(CreatureSpawner spawner, ref bool result);
+    private delegate bool CreatureSpawnPrefix(CreatureSpawner spawner, ref ZNetView result);
+    private static bool RequiredWorldPresent, BlockingWorldPresent, EligiblePlayerPresent;
+    private static int WorldQueryCount, EligibilityQueryCount;
+    private static string EligibleRequiredKey, EligibleBlockingKey;
+
+    private static bool WorldConditionStub(string key)
+    {
+        WorldQueryCount++;
+        return key switch
+        {
+            "NoMap" => RequiredWorldPresent,
+            "PassiveMobs" => BlockingWorldPresent,
+            _ => throw new InvalidOperationException("Unexpected shared condition: " + key)
+        };
+    }
+
+    private static Transform ConditionTransformStub(Component component) => null;
+    private static Vector3 ConditionPositionStub(Transform transform) => default;
+
+    private static bool EligiblePlayerStub(Vector3 point, float range, float noise, bool requireNoise,
+        bool requiredPersonal, string requiredKey, bool blockingPersonal, string blockingKey)
+    {
+        EligibilityQueryCount++;
+        EligibleRequiredKey = requiredPersonal ? requiredKey : null;
+        EligibleBlockingKey = blockingPersonal ? blockingKey : null;
+        return EligiblePlayerPresent;
+    }
+
+    private static void VerifyCreatureConditionQueries(Assembly plugin)
+    {
+        Type helper = plugin.GetType("YouAreNotWorthy.CreatureSpawnPersonalization", true);
+        MethodInfo check = ExactMethod(helper, "TryCheckPersonalConditions",
+            typeof(CreatureSpawner), typeof(bool).MakeByRefType());
+        DynamicMethod isolatedCheck = ReemitForChecks(check,
+            (ExactMethod(plugin.GetType("YouAreNotWorthy.ProgressionIndex", true), "HasWorldKey", typeof(string)),
+                typeof(Program).GetMethod(nameof(WorldConditionStub), All)),
+            (typeof(Component).GetProperty("transform").GetMethod,
+                typeof(Program).GetMethod(nameof(ConditionTransformStub), All)),
+            (typeof(Transform).GetProperty("position").GetMethod,
+                typeof(Program).GetMethod(nameof(ConditionPositionStub), All)),
+            (ExactMethod(helper, "HasEligibleTriggerPlayer", typeof(Vector3), typeof(float), typeof(float),
+                    typeof(bool), typeof(bool), typeof(string), typeof(bool), typeof(string)),
+                typeof(Program).GetMethod(nameof(EligiblePlayerStub), All)));
+        var checkPrefix = (CreatureCheckPrefix)ReemitForChecks(ExactMethod(
+            plugin.GetType("YouAreNotWorthy.CreatureSpawner_CheckGlobalKeys_Patch", true), "Prefix",
+            typeof(CreatureSpawner), typeof(bool).MakeByRefType()),
+            (check, isolatedCheck)).CreateDelegate(typeof(CreatureCheckPrefix));
+        var spawnPrefix = (CreatureSpawnPrefix)ReemitForChecks(ExactMethod(
+            plugin.GetType("YouAreNotWorthy.CreatureSpawner_Spawn_Patch", true), "Prefix",
+            typeof(CreatureSpawner), typeof(ZNetView).MakeByRefType()),
+            (check, isolatedCheck)).CreateDelegate(typeof(CreatureSpawnPrefix));
+        var existingResult = (ZNetView)RuntimeHelpers.GetUninitializedObject(typeof(ZNetView));
+
+        // Expected outcomes include native delegation, both mixed-policy
+        // directions, shared short-circuits, and independent direct Spawn entry.
+        var cases = new (string Required, string Blocking, bool WorldRequired, bool WorldBlocking,
+            bool Eligible, bool Personal, bool Blocked, int EligibilityCalls)[]
+        {
+            ("", "", false, false, false, false, false, 0),
+            ("NoMap", "PassiveMobs", false, true, false, false, false, 0),
+            ("NoMap", "", true, false, true, false, false, 0),
+            ("defeated_eikthyr", "", false, false, false, true, true, 1),
+            ("defeated_eikthyr", "", false, false, true, true, false, 1),
+            ("", "defeated_dragon", false, false, false, true, true, 1),
+            ("", "defeated_dragon", false, false, true, true, false, 1),
+            ("defeated_eikthyr", "defeated_dragon", false, false, false, true, true, 1),
+            ("defeated_eikthyr", "defeated_dragon", false, false, true, true, false, 1),
+            ("defeated_eikthyr", "PassiveMobs", false, true, true, true, true, 0),
+            ("defeated_eikthyr", "PassiveMobs", false, false, false, true, true, 1),
+            ("defeated_eikthyr", "PassiveMobs", false, false, true, true, false, 1),
+            ("NoMap", "defeated_dragon", false, false, true, true, true, 0),
+            ("NoMap", "defeated_dragon", true, false, false, true, true, 1),
+            ("NoMap", "defeated_dragon", true, false, true, true, false, 1)
+        };
+        int caseIndex = 0;
+        foreach (var test in cases)
+        {
+            var spawner = (CreatureSpawner)RuntimeHelpers.GetUninitializedObject(typeof(CreatureSpawner));
+            spawner.m_requiredGlobalKey = test.Required;
+            spawner.m_blockingGlobalKey = test.Blocking;
+            RequiredWorldPresent = test.WorldRequired;
+            BlockingWorldPresent = test.WorldBlocking;
+            EligiblePlayerPresent = test.Eligible;
+            foreach (bool initial in new[] { false, true })
+            {
+                ResetCounters();
+                bool result = initial;
+                Check("creature CheckGlobalKeys routing/result: " + caseIndex + "/" + initial,
+                    checkPrefix(spawner, ref result) == !test.Personal
+                    && result == (test.Personal ? test.Blocked : initial));
+                VerifyQueries();
+            }
+
+            ResetCounters();
+            ZNetView spawned = existingResult;
+            bool allowSpawn = !test.Personal || !test.Blocked;
+            Check("independent direct Spawn guard: " + caseIndex,
+                spawnPrefix(spawner, ref spawned) == allowSpawn
+                && ReferenceEquals(spawned, allowSpawn ? existingResult : null));
+            VerifyQueries();
+            caseIndex++;
+
+            void VerifyQueries()
+            {
+                Check("creature query short-circuit/canonical keys: " + caseIndex,
+                    EligibilityQueryCount == test.EligibilityCalls
+                    && (test.Personal || WorldQueryCount == 0)
+                    && (EligibilityQueryCount == 0
+                        || (EligibleRequiredKey == (test.Required == "defeated_eikthyr" ? test.Required : null)
+                            && EligibleBlockingKey == (test.Blocking == "defeated_dragon" ? test.Blocking : null))));
+            }
+        }
+
+        static void ResetCounters()
+        {
+            WorldQueryCount = EligibilityQueryCount = 0;
+            EligibleRequiredKey = EligibleBlockingKey = null;
+        }
     }
 
     private static void VerifyConfiguration(Assembly plugin)

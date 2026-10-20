@@ -207,10 +207,15 @@ internal static class ProgressionIndex
             return false;
         }
 
-        return globalKey <= GlobalKeys.NonServerOption
-               || globalKey == GlobalKeys.activeBosses
-               || globalKey == GlobalKeys.AshlandsOcean
-               || globalKey == GlobalKeys.Count;
+        return IsSharedWorldKey(globalKey);
+    }
+
+    internal static bool IsSharedWorldKey(GlobalKeys key)
+    {
+        return key <= GlobalKeys.NonServerOption
+               || key == GlobalKeys.activeBosses
+               || key == GlobalKeys.AshlandsOcean
+               || key == GlobalKeys.Count;
     }
 
     internal static bool HasWorldKey(string? key)

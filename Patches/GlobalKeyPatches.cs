@@ -41,6 +41,14 @@ internal static class ZoneSystem_GetGlobalKey_Patches
     [HarmonyPatch(typeof(ZoneSystem), nameof(ZoneSystem.GetGlobalKey), typeof(GlobalKeys))]
     private static bool GlobalKeysPrefix(GlobalKeys key, ref bool __result)
     {
+        // The reserved enum range is contiguous; the reference catalog already
+        // enumerates these names. Keep undefined numeric values on the observed
+        // string path, including negative values accepted by the shared policy.
+        if (key >= GlobalKeys.PlayerDamage && ProgressionIndex.IsSharedWorldKey(key))
+        {
+            return true;
+        }
+
         return Evaluate(key.ToString(), ref __result);
     }
 
@@ -49,12 +57,12 @@ internal static class ZoneSystem_GetGlobalKey_Patches
         try
         {
             KeyReferenceWriter.ObserveGlobalKey(keyName);
-            if (!ProgressionIndex.TryRegisterPersonalKey(keyName, out _))
+            if (!ProgressionIndex.TryRegisterPersonalKey(keyName, out string canonicalKey))
             {
                 return true;
             }
 
-            result = PlayerKeys.Has(keyName);
+            result = PlayerKeys.HasNativeKey(Player.m_localPlayer, canonicalKey);
             return false;
         }
         catch (Exception ex)

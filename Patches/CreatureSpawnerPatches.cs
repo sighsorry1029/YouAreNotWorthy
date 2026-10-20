@@ -57,8 +57,11 @@ internal static class CreatureSpawnPersonalization
             blockingKey);
     }
 
-    internal static bool HasEligibleTriggerPlayer(CreatureSpawner spawner)
+    // Classify once per entry point. Range checks and direct Spawn calls still
+    // evaluate independently so group spawns and external callers keep their guards.
+    internal static bool TryCheckPersonalConditions(CreatureSpawner spawner, out bool blocked)
     {
+        blocked = false;
         if (!TryGetPersonalConditions(
                 spawner,
                 out bool requiredPersonal,
@@ -66,40 +69,25 @@ internal static class CreatureSpawnPersonalization
                 out bool blockingPersonal,
                 out string blockingKey))
         {
-            return true;
+            return false;
         }
 
-        return HasEligibleTriggerPlayer(
-            ((Component)spawner).transform.position,
-            spawner.m_triggerDistance,
-            spawner.m_triggerNoise,
-            spawner.m_triggerNoise > 0f,
-            requiredPersonal,
-            requiredKey,
-            blockingPersonal,
-            blockingKey);
-    }
-
-    internal static bool IsBlockedBySharedWorldConditions(CreatureSpawner spawner)
-    {
-        _ = TryGetPersonalConditions(
-            spawner,
-            out bool requiredPersonal,
-            out _,
-            out bool blockingPersonal,
-            out _);
-
-        return (!requiredPersonal
-                && !string.IsNullOrWhiteSpace(spawner.m_requiredGlobalKey)
-                && !ProgressionIndex.HasWorldKey(spawner.m_requiredGlobalKey))
-               || (!blockingPersonal
-                   && !string.IsNullOrWhiteSpace(spawner.m_blockingGlobalKey)
-                   && ProgressionIndex.HasWorldKey(spawner.m_blockingGlobalKey));
-    }
-
-    internal static bool HasPersonalConditions(CreatureSpawner spawner)
-    {
-        return TryGetPersonalConditions(spawner, out _, out _, out _, out _);
+        blocked = (!requiredPersonal
+                   && !string.IsNullOrWhiteSpace(spawner.m_requiredGlobalKey)
+                   && !ProgressionIndex.HasWorldKey(spawner.m_requiredGlobalKey))
+                  || (!blockingPersonal
+                      && !string.IsNullOrWhiteSpace(spawner.m_blockingGlobalKey)
+                      && ProgressionIndex.HasWorldKey(spawner.m_blockingGlobalKey))
+                  || !HasEligibleTriggerPlayer(
+                      ((Component)spawner).transform.position,
+                      spawner.m_triggerDistance,
+                      spawner.m_triggerNoise,
+                      spawner.m_triggerNoise > 0f,
+                      requiredPersonal,
+                      requiredKey,
+                      blockingPersonal,
+                      blockingKey);
+        return true;
     }
 
     private static bool HasEligibleTriggerPlayer(
@@ -328,13 +316,12 @@ internal static class CreatureSpawner_CheckGlobalKeys_Patch
     {
         try
         {
-            if (!CreatureSpawnPersonalization.HasPersonalConditions(__instance))
+            if (!CreatureSpawnPersonalization.TryCheckPersonalConditions(__instance, out bool blocked))
             {
                 return true;
             }
 
-            __result = CreatureSpawnPersonalization.IsBlockedBySharedWorldConditions(__instance)
-                       || !CreatureSpawnPersonalization.HasEligibleTriggerPlayer(__instance);
+            __result = blocked;
             return false;
         }
         catch (Exception ex)
@@ -353,13 +340,8 @@ internal static class CreatureSpawner_Spawn_Patch
     {
         try
         {
-            if (!CreatureSpawnPersonalization.HasPersonalConditions(__instance))
-            {
-                return true;
-            }
-
-            if (!CreatureSpawnPersonalization.IsBlockedBySharedWorldConditions(__instance)
-                && CreatureSpawnPersonalization.HasEligibleTriggerPlayer(__instance))
+            if (!CreatureSpawnPersonalization.TryCheckPersonalConditions(__instance, out bool blocked)
+                || !blocked)
             {
                 return true;
             }
