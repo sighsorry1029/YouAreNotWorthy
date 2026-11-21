@@ -185,6 +185,7 @@ internal static class Program
         VerifyCreatureConditionQueries(plugin);
         VerifyItemUseApi(plugin);
         VerifyPatchTargets(plugin);
+        VerifyLocationIconQueries(plugin);
 
         MethodInfo spawnUpdate = ExactMethod(typeof(SpawnSystem), "UpdateSpawnList",
             typeof(List<SpawnSystem.SpawnData>), typeof(DateTime), typeof(bool), typeof(string));
@@ -706,6 +707,31 @@ internal static class Program
         {
             targets++;
             if (transpiler != null && transformed.Add(original)) ApplyTranspiler(original, transpiler);
+        }
+    }
+
+    private static void VerifyLocationIconQueries(Assembly plugin)
+    {
+        MethodInfo query = ExactMethod(typeof(ZoneSystem), "GetLocationIcons", typeof(Dictionary<Vector3, string>));
+        foreach (var (patchName, replacementType, replacementName) in new[]
+        {
+            ("ZoneSystem_SendLocationIcons_Identity_Patch", "LocationIconIdentityTransport", "PopulateTransportIcons"),
+            ("Minimap_UpdateLocationPins_Patch", "Minimap_UpdateLocationPins_Patch", "PopulateVisibleLocationIcons")
+        })
+        {
+            MethodInfo transpiler = plugin.GetType("YouAreNotWorthy." + patchName, true).GetMethod("Transpiler", All);
+            MethodInfo replacement = plugin.GetType("YouAreNotWorthy." + replacementType, true).GetMethod(replacementName, All);
+            var call = new CodeInstruction(OpCodes.Callvirt, query);
+            var rewritten = ((IEnumerable<CodeInstruction>)transpiler.Invoke(null, new object[] { new[] { call } })).Single();
+            Check(patchName + " routes to its own icon policy", rewritten.opcode == OpCodes.Call
+                && rewritten.Calls(replacement) && call.Calls(query));
+            foreach (var unexpected in new[] { Array.Empty<CodeInstruction>(), new[] { call, call } })
+            {
+                bool rejected = false;
+                try { ((IEnumerable<CodeInstruction>)transpiler.Invoke(null, new object[] { unexpected })).ToList(); }
+                catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { rejected = true; }
+                Check(patchName + " rejects a changed query count " + unexpected.Length, rejected);
+            }
         }
     }
 

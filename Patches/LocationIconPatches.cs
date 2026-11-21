@@ -319,44 +319,50 @@ internal static class ZoneSystem_Awake_LocationIconIdentity_Patch
     }
 }
 
-[HarmonyPatch(typeof(ZoneSystem), "SendLocationIcons")]
-internal static class ZoneSystem_SendLocationIcons_Identity_Patch
+internal static class LocationIconQueryTranspiler
 {
     private static readonly MethodInfo GetLocationIcons = AccessTools.Method(
         typeof(ZoneSystem),
         nameof(ZoneSystem.GetLocationIcons),
         new[] { typeof(Dictionary<Vector3, string>) });
 
+    internal static IEnumerable<CodeInstruction> ReplaceQuery(
+        IEnumerable<CodeInstruction> instructions, MethodInfo replacement, string target)
+    {
+        List<CodeInstruction> codes = new();
+        int matches = 0;
+        foreach (CodeInstruction instruction in instructions)
+        {
+            CodeInstruction copy = new(instruction);
+            if (copy.Calls(GetLocationIcons))
+            {
+                matches++;
+                copy.opcode = OpCodes.Call;
+                copy.operand = replacement;
+            }
+
+            codes.Add(copy);
+        }
+
+        if (matches != 1)
+        {
+            throw new InvalidOperationException(
+                $"YNW expected one location-icon query in {target}; found {matches}.");
+        }
+
+        return codes;
+    }
+}
+
+[HarmonyPatch(typeof(ZoneSystem), "SendLocationIcons")]
+internal static class ZoneSystem_SendLocationIcons_Identity_Patch
+{
     private static readonly MethodInfo PopulateTransportIcons = AccessTools.Method(
         typeof(LocationIconIdentityTransport),
         nameof(LocationIconIdentityTransport.PopulateTransportIcons));
 
-    private static IEnumerable<CodeInstruction> Transpiler(
-        IEnumerable<CodeInstruction> instructions)
-    {
-        List<CodeInstruction> codes = instructions
-            .Select(static instruction => new CodeInstruction(instruction))
-            .ToList();
-        List<int> matches = new();
-        for (int index = 0; index < codes.Count; index++)
-        {
-            if (codes[index].Calls(GetLocationIcons))
-            {
-                matches.Add(index);
-            }
-        }
-
-        if (matches.Count != 1)
-        {
-            throw new InvalidOperationException(
-                $"YNW expected one location-icon query in ZoneSystem.SendLocationIcons; found {matches.Count}.");
-        }
-
-        CodeInstruction call = codes[matches[0]];
-        call.opcode = OpCodes.Call;
-        call.operand = PopulateTransportIcons;
-        return codes;
-    }
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => LocationIconQueryTranspiler.ReplaceQuery(instructions, PopulateTransportIcons, "ZoneSystem.SendLocationIcons");
 }
 
 [HarmonyPatch(typeof(ZoneSystem), "RPC_LocationIcons")]
@@ -396,43 +402,14 @@ internal static class ZoneSystem_RPC_LocationIcons_Identity_Patch
 [HarmonyPatch(typeof(Minimap), "UpdateLocationPins")]
 internal static class Minimap_UpdateLocationPins_Patch
 {
-    private static readonly MethodInfo GetLocationIcons = AccessTools.Method(
-        typeof(ZoneSystem),
-        nameof(ZoneSystem.GetLocationIcons),
-        new[] { typeof(Dictionary<Vector3, string>) });
-
     private static readonly MethodInfo GetVisibleLocationIcons = AccessTools.Method(
         typeof(Minimap_UpdateLocationPins_Patch),
         nameof(PopulateVisibleLocationIcons));
 
     [HarmonyAfter("expand_world_data")]
     [HarmonyPriority(Priority.Last)]
-    private static IEnumerable<CodeInstruction> Transpiler(
-        IEnumerable<CodeInstruction> instructions)
-    {
-        List<CodeInstruction> codes = instructions
-            .Select(static instruction => new CodeInstruction(instruction))
-            .ToList();
-        List<int> matches = new();
-        for (int index = 0; index < codes.Count; index++)
-        {
-            if (codes[index].Calls(GetLocationIcons))
-            {
-                matches.Add(index);
-            }
-        }
-
-        if (matches.Count != 1)
-        {
-            throw new InvalidOperationException(
-                $"YNW expected one location-icon query in Minimap.UpdateLocationPins; found {matches.Count}.");
-        }
-
-        CodeInstruction call = codes[matches[0]];
-        call.opcode = OpCodes.Call;
-        call.operand = GetVisibleLocationIcons;
-        return codes;
-    }
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => LocationIconQueryTranspiler.ReplaceQuery(instructions, GetVisibleLocationIcons, "Minimap.UpdateLocationPins");
 
     private static void PopulateVisibleLocationIcons(
         ZoneSystem zoneSystem,
