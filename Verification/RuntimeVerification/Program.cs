@@ -536,6 +536,19 @@ internal static class Program
             Check("shared key classification: " + key, (bool)shared.Invoke(null, new object[] { key }));
         VerifyPathOfValheimanKeys(plugin, index, shared);
 
+        // A read-only API or YAML lookup must not choose the spelling of a future grant.
+        Type[] keySignature = { typeof(string), typeof(string).MakeByRefType() };
+        object[] lookup = { "Ynw_Verifier_Unregistered", null };
+        Check("read-only lookup resolves an unknown personal key",
+            (bool)ExactMethod(index, "TryResolvePersonalKey", keySignature).Invoke(null, lookup)
+            && (string)lookup[1] == "Ynw_Verifier_Unregistered");
+        MethodInfo registeredKey = ExactMethod(index, "TryGetCanonicalPersonalKey", keySignature);
+        Check("read-only lookup leaves the key unregistered", !(bool)registeredKey.Invoke(null, lookup));
+        object[] grant = { "YNW_Verifier_Unregistered", null };
+        Check("first registration sets the canonical spelling",
+            (bool)ExactMethod(index, "TryRegisterPersonalKey", keySignature).Invoke(null, grant)
+            && (bool)registeredKey.Invoke(null, lookup) && (string)lookup[1] == (string)grant[0]);
+
         Type loader = plugin.GetType("YouAreNotWorthy.ProgressionConfigLoader", true);
         string resource = plugin.GetManifestResourceNames().Single(name => name.EndsWith("progression.default.yml", StringComparison.Ordinal));
         using StreamReader reader = new StreamReader(plugin.GetManifestResourceStream(resource));

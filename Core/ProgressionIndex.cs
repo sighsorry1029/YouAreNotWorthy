@@ -76,6 +76,12 @@ internal static class ProgressionIndex
     }
 
     internal static bool TryResolvePersonalKey(string? key, out string canonicalKey)
+        => TryResolveOrRegisterPersonalKey(key, registerIfMissing: false, out canonicalKey);
+
+    internal static bool TryRegisterPersonalKey(string? key, out string canonicalKey)
+        => TryResolveOrRegisterPersonalKey(key, registerIfMissing: true, out canonicalKey);
+
+    private static bool TryResolveOrRegisterPersonalKey(string? key, bool registerIfMissing, out string canonicalKey)
     {
         if (!TryGetBooleanKeyName(key, out canonicalKey))
         {
@@ -92,6 +98,10 @@ internal static class ProgressionIndex
         if (_current.PersonalKeys.TryGetValue(normalizedKey, out string existingKey))
         {
             canonicalKey = existingKey;
+        }
+        else if (registerIfMissing)
+        {
+            _current.PersonalKeys[normalizedKey] = canonicalKey;
         }
 
         return true;
@@ -134,24 +144,6 @@ internal static class ProgressionIndex
     {
         string normalized = ValheimNameUtils.NormalizeKey(key);
         return _current.ItemTierRanksByKey.TryGetValue(normalized, out rank);
-    }
-
-    internal static bool TryRegisterPersonalKey(string? key, out string canonicalKey)
-    {
-        if (!TryResolvePersonalKey(key, out canonicalKey))
-        {
-            return false;
-        }
-
-        string normalizedKey = ValheimNameUtils.NormalizeKey(canonicalKey);
-        if (_current.PersonalKeys.TryGetValue(normalizedKey, out string existingKey))
-        {
-            canonicalKey = existingKey;
-            return true;
-        }
-
-        _current.PersonalKeys[normalizedKey] = canonicalKey;
-        return true;
     }
 
     internal static bool IsSharedWorldKey(string? key)
