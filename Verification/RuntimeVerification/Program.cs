@@ -320,11 +320,12 @@ internal static class Program
         var stringPrefix = (StringKeyPrefix)ReemitForChecks(ExactMethod(patches, "StringPrefix",
             typeof(string), typeof(bool).MakeByRefType()),
             (evaluate, isolatedEvaluate)).CreateDelegate(typeof(StringKeyPrefix));
-        var personalEnums = new HashSet<GlobalKeys>
+        // Compare names so the same verifier can load runtimes with different enum ordinals.
+        var personalEnums = new HashSet<string>(StringComparer.Ordinal)
         {
-            GlobalKeys.defeated_eikthyr, GlobalKeys.defeated_dragon, GlobalKeys.defeated_goblinking,
-            GlobalKeys.defeated_gdking, GlobalKeys.defeated_bonemass, GlobalKeys.StoneCircle,
-            GlobalKeys.KilledTroll, GlobalKeys.killed_surtling, GlobalKeys.KilledBat
+            "defeated_eikthyr", "defeated_dragon", "defeated_goblinking", "defeated_gdking",
+            "defeated_bonemass", "defeated_queen", "defeated_fader", "defeated_frozenking",
+            "StoneCircle", "KilledTroll", "killed_surtling", "KilledBat"
         };
 
         // Re-emit the built prefix IL using the existing verifier. Substitute
@@ -333,7 +334,7 @@ internal static class Program
         {
             foreach (GlobalKeys key in Enum.GetValues(typeof(GlobalKeys)))
             {
-                bool personal = personalEnums.Contains(key);
+                bool personal = personalEnums.Contains(key.ToString());
                 Check("enum/string classification agrees: " + key,
                     (bool)sharedString.Invoke(null, new object[] { key.ToString() }) == !personal);
                 foreach (bool nativeValue in new[] { false, true })
@@ -350,7 +351,7 @@ internal static class Program
             }
 
             foreach (GlobalKeys key in new[] { (GlobalKeys)(-1), (GlobalKeys)int.MinValue,
-                         (GlobalKeys)((int)GlobalKeys.Count + 1), (GlobalKeys)int.MaxValue })
+                         (GlobalKeys)((int)Enum.Parse<GlobalKeys>("Count") + 1), (GlobalKeys)int.MaxValue })
             {
                 bool shared = (bool)sharedString.Invoke(null, new object[] { key.ToString() });
                 ResetQuery(true);
@@ -393,10 +394,17 @@ internal static class Program
             MethodInfo addEnums = writer.GetMethod("AddEnumGlobalKeys", All);
             var catalog = (IDictionary)Activator.CreateInstance(addEnums.GetParameters()[0].ParameterType);
             addEnums.Invoke(null, new object[] { catalog });
+            MethodInfo invalidKey = ExactMethod(plugin.GetType("YouAreNotWorthy.YouAreNotWorthyApi", true),
+                "IsInvalidKey", typeof(string));
             foreach (GlobalKeys key in Enum.GetValues(typeof(GlobalKeys)))
-                Check("enum reference is independent of query observations: " + key,
-                    catalog.Contains(key.ToString().ToLowerInvariant())
-                    == (key != GlobalKeys.NonServerOption && key != GlobalKeys.Count));
+            {
+                string name = key.ToString();
+                bool isMarker = name is "NonServerOption" or "Count";
+                Check("enum reference is independent of query observations: " + name,
+                    catalog.Contains(name.ToLowerInvariant()) == !isMarker);
+                Check("API rejects only the enum markers: " + name,
+                    (bool)invalidKey.Invoke(null, new object[] { name }) == isMarker);
+            }
         }
         static void ResetQuery(bool nativeValue)
         {
@@ -531,7 +539,7 @@ internal static class Program
     {
         Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
         MethodInfo shared = ExactMethod(index, "IsSharedWorldKey", typeof(string));
-        foreach (string key in new[] { "defeated_eikthyr", "defeated_dragon", "defeated_goblinking", "defeated_gdking", "defeated_bonemass", "KilledTroll", "KilledBat", "killed_surtling", "custom_personal_key" })
+        foreach (string key in new[] { "defeated_queen", "defeated_fader", "defeated_frozenking", "defeated_eikthyr", "defeated_dragon", "defeated_goblinking", "defeated_gdking", "defeated_bonemass", "KilledTroll", "KilledBat", "killed_surtling", "custom_personal_key" })
             Check("personal key classification: " + key, !(bool)shared.Invoke(null, new object[] { key }));
         foreach (string key in new[] { "NonServerOption", "PlayerEvents", "activeBosses", "AshlandsOcean", "Count", "season_winter", "ResourceRate 2", "NoMap" })
             Check("shared key classification: " + key, (bool)shared.Invoke(null, new object[] { key }));

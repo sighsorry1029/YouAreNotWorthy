@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- Fix a Valheim 1.0.30 startup error that disabled YNW when it read `defeated_queen` in `progression.yml`, including the built-in default. Existing configurations work without edits.
+- Read global key numbers from the running game. Queen, Fader, Frozen King, troll and surtling kills remain personal progression. World settings such as `activeBosses` and `AshlandsOcean` stay shared.
+- Update the BepInExPack dependency to 5.4.2360. Install YNW 1.1.1 on the host or dedicated server and on every client.
+- Add an English configuration and command guide. The README now shows how to keep personal raids and creature spawns while turning off item restrictions.
+
 ## 1.1.0
 
 - Reduce overhead in shared world-option queries used by creature AI and building checks. Known shared enum keys now pass directly to the game's lookup without repeated string conversion, observation or classification.

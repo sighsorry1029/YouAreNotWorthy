@@ -18,6 +18,15 @@ internal sealed class CompiledItemTier
 
 internal static class ProgressionIndex
 {
+    // Valheim 1.0.30 inserted boss keys before activeBosses. C# inlines enum
+    // constants, so resolve these markers once against the loaded game assembly.
+    private static readonly GlobalKeys NonServerOption = RuntimeKey(nameof(GlobalKeys.NonServerOption));
+    private static readonly GlobalKeys ActiveBosses = RuntimeKey(nameof(GlobalKeys.activeBosses));
+    private static readonly GlobalKeys AshlandsOcean = RuntimeKey(nameof(GlobalKeys.AshlandsOcean));
+    private static readonly GlobalKeys CountMarker = RuntimeKey(nameof(GlobalKeys.Count));
+
+    private static GlobalKeys RuntimeKey(string name) => (GlobalKeys)Enum.Parse(typeof(GlobalKeys), name);
+
     private static readonly HashSet<string> SharedBooleanKeys = new(StringComparer.Ordinal)
     {
         "season_winter",
@@ -204,11 +213,11 @@ internal static class ProgressionIndex
 
     internal static bool IsSharedWorldKey(GlobalKeys key)
     {
-        return key <= GlobalKeys.NonServerOption
-               || key == GlobalKeys.activeBosses
-               || key == GlobalKeys.AshlandsOcean
-               || key == GlobalKeys.Count;
+        return key <= NonServerOption || key == ActiveBosses || key == AshlandsOcean || key == CountMarker;
     }
+
+    internal static bool IsGlobalKeyMarker(string name) =>
+        Enum.TryParse(name, true, out GlobalKeys key) && (key == NonServerOption || key == CountMarker);
 
     internal static bool HasWorldKey(string? key)
     {

@@ -288,9 +288,7 @@ public static class YouAreNotWorthyApi
             return true;
         }
 
-        return Enum.TryParse(booleanKey, true, out GlobalKeys globalKey)
-               && Enum.IsDefined(typeof(GlobalKeys), globalKey)
-               && globalKey is GlobalKeys.NonServerOption or GlobalKeys.Count;
+        return ProgressionIndex.IsGlobalKeyMarker(booleanKey);
     }
 
     private static KeyQueryResult QueryShared(string key)

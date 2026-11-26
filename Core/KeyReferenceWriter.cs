@@ -321,11 +321,6 @@ internal static class KeyReferenceWriter
     {
         foreach (GlobalKeys key in Enum.GetValues(typeof(GlobalKeys)))
         {
-            if (key == GlobalKeys.NonServerOption || key == GlobalKeys.Count)
-            {
-                continue;
-            }
-
             AddGlobalKey(globalKeys, key.ToString(), EnumNamePriority);
         }
     }
@@ -486,9 +481,7 @@ internal static class KeyReferenceWriter
             return false;
         }
 
-        if (Enum.TryParse(spelling, true, out GlobalKeys enumKey)
-            && Enum.IsDefined(typeof(GlobalKeys), enumKey)
-            && (enumKey == GlobalKeys.NonServerOption || enumKey == GlobalKeys.Count))
+        if (ProgressionIndex.IsGlobalKeyMarker(spelling))
         {
             parsed = default;
             return false;

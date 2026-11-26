@@ -44,7 +44,7 @@ internal static class ZoneSystem_GetGlobalKey_Patches
         // The reserved enum range is contiguous; the reference catalog already
         // enumerates these names. Keep undefined numeric values on the observed
         // string path, including negative values accepted by the shared policy.
-        if (key >= GlobalKeys.PlayerDamage && ProgressionIndex.IsSharedWorldKey(key))
+        if ((int)key >= 0 && ProgressionIndex.IsSharedWorldKey(key))
         {
             return true;
         }
