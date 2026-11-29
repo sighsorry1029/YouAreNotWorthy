@@ -17,6 +17,21 @@ YNW watches the two configuration files independently. A valid edit takes effect
 
 ## Item tiers and creature kills
 
+### Boss damage credit
+
+The host or dedicated server syncs this setting to clients. Its default in `BepInEx/config/sighsorry.YouAreNotWorthy.cfg` is:
+
+```ini
+[Progression]
+BossDamageCreditSeconds = 60
+```
+
+A positive value also rewards characters whose last direct damage to that boss was within that many seconds. An archer who hits Moder and takes a portal can still earn the key if Moder dies within the window and the archer stayed connected on the same character. Nearby support players qualify by distance alone. Set the value to `0` to use only the usual 64-metre rule.
+
+Credit follows the individual boss when another player takes over its simulation. A separately spawned boss or phase has its own timer for each attacker. A player's direct weapon hit counts, including the impact of an arrow. Pet attacks and later fire or poison ticks do not refresh the timer. Ordinary creature kills, offerings and other interactions keep their distance rule. Tracking starts fresh on a setting change or world restart.
+
+### YAML rules
+
 Each top-level name in `progression.yml` defines a tier, except the reserved field `defeatKeys`. Put tiers in order from lowest to highest. Names such as `BlackForest` are labels and work in every biome.
 
 ```yaml
@@ -140,6 +155,6 @@ Translation files are local to each client. Restart after adding, moving or rena
 | An edit appears to have no effect | Edit the host/server file. Check the log for validation errors and the reload message. Both YAML files must contain one root mapping. |
 | A tier is rejected | Check for an empty resource list in a list-form tier, a blank or missing `requiredKey` in a mapping, duplicate normalized resources, or conflicting capitalization of the same personal key. |
 | A location rule is rejected or misses its target | Use the filename `locations.yml` with exactly that casing. Use one prefab and one personal key per entry. Check for duplicate prefab names after normalization and for display tokens used in place of prefab names. |
-| A nearby player missed a kill reward | Check the distance in all three dimensions, especially for flying creatures. Exactly 64 metres is outside the grant radius. Custom deaths that bypass the game's normal death method may need integration. |
+| A player missed a kill reward | Distance credit requires being strictly less than 64 metres away in three dimensions. For a boss kill outside that radius, check when the character last dealt direct damage, the server's damage window (default 60 seconds), and whether the same character stayed connected. Custom deaths that bypass the game's death method may need integration. |
 | Settings came from an older release | Recreate old `locationIcons` entries in `locations.yml` using current location prefab names. YNW does not migrate a separate `ResourceMap.yml`, versioned progression schemas, old `killKeys` rules or saved character keys. Back up customized files before converting them. |
 | A restriction works in vanilla but not in a modded interaction | Check whether the other mod uses the usual equip, consume, offering, raid or spawn path. A custom path may need to call the [public integration API](../API/YouAreNotWorthyApi.cs). |

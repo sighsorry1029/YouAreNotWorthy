@@ -99,6 +99,7 @@ internal static class DefeatKeyPatches
         internal readonly string PrefabName;
         internal readonly string DefeatKey;
         internal readonly ZNetView? RootNetworkView;
+        internal readonly ZDOID BossId;
 
         internal DeathEvent(Character victim)
         {
@@ -107,6 +108,7 @@ internal static class DefeatKeyPatches
             PrefabName = ValheimNameUtils.GetPrefabName(((Component)victim).gameObject);
             DefeatKey = victim.m_defeatSetGlobalKey;
             RootNetworkView = ((Component)victim).GetComponent<ZNetView>();
+            BossId = BossDamageCredit.Enabled && victim.IsBoss() ? victim.GetZDOID() : ZDOID.None;
         }
     }
 
@@ -154,7 +156,7 @@ internal static class DefeatKeyPatches
             if (!PlayerKeys.TryRequestPersonalKeyAt(
                     canonicalDefeatKey,
                     deathEvent.Position,
-                    originatedAsGlobalKey: true))
+                    originatedAsGlobalKey: true, bossId: deathEvent.BossId))
             {
                 TrySetFallbackGlobalKey(canonicalDefeatKey);
             }
@@ -177,7 +179,7 @@ internal static class DefeatKeyPatches
                 continue;
             }
 
-            if (!PlayerKeys.TryRequestPersonalKeyAt(key, deathEvent.Position))
+            if (!PlayerKeys.TryRequestPersonalKeyAt(key, deathEvent.Position, bossId: deathEvent.BossId))
             {
                 YouAreNotWorthyPlugin.Log.LogWarning(
                     $"Could not route custom defeat key '{key}' at its event position.");

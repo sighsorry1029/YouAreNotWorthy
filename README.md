@@ -26,7 +26,9 @@ Two Vikings can share a world and reach the same trader at different stages of t
 
 Install the same version of YNW on the host or dedicated server and on every player’s client. Start the game or server once to generate the defaults in `BepInEx/config/YouAreNotWorthy/`. For multiplayer, edit the files on the host or server. Valid changes sync to connected players automatically. If an edit fails validation, YNW keeps the last working rules for that file.
 
-Players within **64 metres** of a supported boss kill or interaction can earn its progression key. YNW respects the world’s **Player based raids** setting. Enemies are shared once they spawn, so an eligible veteran near a newcomer’s base can still draw higher-tier enemies there.
+Players less than **64 metres** from a supported kill or interaction can earn its progression key. For boss kills, a character who dealt direct damage in the last **60 seconds** also qualifies at any distance if they stayed connected. Adjust `BossDamageCreditSeconds` under `[Progression]` in the host or server’s `BepInEx/config/sighsorry.YouAreNotWorthy.cfg`, or set it to `0` for distance-only rewards.
+
+YNW respects the world’s **Player based raids** setting. Enemies are shared once they spawn, so an eligible veteran near a newcomer’s base can still draw higher-tier enemies there.
 
 ## Adjusting progression
 

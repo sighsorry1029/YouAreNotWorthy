@@ -21,6 +21,7 @@ internal static class ZNet_DirectRpcRegistration_Patch
 {
     private static void Postfix(ZNet __instance, ZNetPeer peer)
     {
+        BossDamageCredit.RegisterPeer(__instance, peer);
         PlayerKeys.RegisterDirectPeer(__instance, peer);
         PlayerKeyCommands.RegisterPeer(__instance, peer);
         ItemReferenceCommands.RegisterPeer(__instance, peer);

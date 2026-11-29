@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.Reflection;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using ServerSync;
@@ -15,7 +16,7 @@ namespace YouAreNotWorthy;
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.1";
+    internal const string ModVersion = "1.1.2";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -35,6 +36,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
     internal static bool IsApiReady { get; private set; }
 
     private readonly Harmony _harmony = new(ModGUID);
+    private ConfigEntry<int>? _bossDamageCreditSeconds;
     private CustomSyncedValue<string>? _syncedProgressionYaml;
     private CustomSyncedValue<string>? _syncedLocationsYaml;
     private FileSystemWatcher? _yamlWatcher;
@@ -83,7 +85,13 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
             _syncedLocationsYaml.ValueChanged += ApplyEffectiveLocationsYaml;
 
             Assembly assembly = Assembly.GetExecutingAssembly();
+            _bossDamageCreditSeconds = Config.Bind("Progression", "BossDamageCreditSeconds", 60,
+                new ConfigDescription("Seconds after a player's last direct hit on a boss during which that character can receive its defeat key at any distance. Set to 0 for proximity grants only. Server-synchronized.",
+                    new AcceptableValueRange<int>(0, int.MaxValue)));
+            ConfigSync.AddConfigEntry(_bossDamageCreditSeconds);
+            _bossDamageCreditSeconds.SettingChanged += ApplyBossDamageCredit;
             _harmony.PatchAll(assembly);
+            ApplyBossDamageCredit(this, EventArgs.Empty);
             PlayerKeyCommands.RegisterConsoleCommand();
             ItemReferenceCommands.RegisterConsoleCommand();
 
@@ -105,7 +113,11 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         KeyReferenceWriter.TryUpdate(isSourceOfTruth);
         ItemReferenceWriter.TryUpdate(isSourceOfTruth);
         PlayerKeyCommands.Update();
+        BossDamageCredit.Expire();
     }
+
+    private void ApplyBossDamageCredit(object sender, EventArgs args) =>
+        BossDamageCredit.SetWindow(_bossDamageCreditSeconds?.Value ?? 0);
 
     private void OnDestroy()
     {
@@ -121,6 +133,10 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 
         _runtimeCleanedUp = true;
         IsApiReady = false;
+
+        if (_bossDamageCreditSeconds != null)
+            _bossDamageCreditSeconds.SettingChanged -= ApplyBossDamageCredit;
+        TryCleanup(BossDamageCredit.Shutdown, "boss damage tracking");
 
         CustomSyncedValue<string>? syncedProgressionYaml = _syncedProgressionYaml;
         _syncedProgressionYaml = null;

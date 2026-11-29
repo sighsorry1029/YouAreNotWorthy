@@ -182,6 +182,7 @@ internal static class Program
         System.Console.WriteLine("[INFO] original game assembly: " + typeof(Player).Assembly.Location);
         VerifyConfiguration(plugin);
         VerifyGlobalKeyQueries(plugin);
+        VerifyBossDamageCredit(plugin);
         VerifyCreatureConditionQueries(plugin);
         VerifyItemUseApi(plugin);
         VerifyPatchTargets(plugin);
@@ -299,6 +300,68 @@ internal static class Program
         }
         EmitAndJit(decoded, decoded.Instructions);
         return decoded.Method;
+    }
+
+    private static void VerifyBossDamageCredit(Assembly plugin)
+    {
+        Type fightType = plugin.GetType("YouAreNotWorthy.BossDamageCredit+Fight", true);
+        var a = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
+        var b = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
+        var reconnected = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
+        var grants = new List<(ZNetPeer, long, string)>();
+        Action<ZNetPeer, long, string> grant = (peer, profile, key) => grants.Add((peer, profile, key));
+        const string key = "defeated_dragon";
+        object Fight() => Activator.CreateInstance(fightType, All, null, new object[] { key, "Dragon", 120 }, null);
+        object Call(object fight, string method, params object[] args) => fightType.GetMethod(method, All).Invoke(fight, args);
+        object first = Fight(), other = Fight();
+        void Hit(object fight, ZNetPeer peer, long profile, double time) => Call(fight, "Hit", peer, profile, time, grant);
+        HashSet<(ZNetPeer, long)> Reward(object fight, double time) =>
+            (HashSet<(ZNetPeer, long)>)Call(fight, "StartReward", key, 200L, time);
+
+        Check("boss damage observer receives damage and the attributed character",
+            typeof(Character).GetField("m_onDamaged").FieldType == typeof(Action<float, Character>));
+        Check("boss authorizes its own native reward only",
+            (bool)Call(first, "AllowsKey", key) && !(bool)Call(first, "AllowsKey", "defeated_queen"));
+        Hit(first, a, 10, 1);
+        Hit(first, a, 10, 21);
+        Hit(first, b, 20, 20.99);
+        Hit(other, b, 21, 140);
+        Hit(first, a, 11, 140);
+        Hit(first, null, 90, 140);
+        Call(first, "RememberOwner", 100L, 140d);
+        Call(first, "RememberOwner", 200L, 139d);
+        Check("server-observed former owner may report an in-flight hit but cannot certify a death",
+            (bool)Call(first, "AcceptsHit", 100L, 200L, 141d)
+            && !(bool)Call(first, "AcceptsHit", 101L, 200L, 141d)
+            && !(bool)Call(first, "AcceptsDeath", 100L, 200L)
+            && (bool)Call(first, "AcceptsDeath", 200L, 200L));
+        var outside = Reward(first, 141);
+        outside.UnionWith(new[] { (a, 10L), (b, 20L), (b, 21L), (reconnected, 11L), (a, 12L), (b, 22L) });
+        Check("boss death notice alone does not grant", grants.Count == 0);
+        Check("duplicate death key cannot start another distribution", Reward(first, 141) == null);
+        Call(first, "Prune", 143d);
+        Call(first, "Confirm", grant);
+        Check("exact window boundary, refresh, boss identity, proximity, session and character separation",
+            grants.SequenceEqual(new[] { (a, 10L, key) }));
+        Check("late hit is bounded to a verified former owner",
+            (bool)Call(first, "AcceptsHit", 100L, 0L, 142d)
+            && !(bool)Call(first, "AcceptsHit", 100L, 0L, 146d)
+            && !(bool)Call(first, "AcceptsHit", 200L, 0L, 142d));
+        Hit(first, b, 22, 142);
+        Hit(first, b, 22, 143);
+        Call(first, "Confirm", grant);
+        Check("in-flight hit after destruction is delivered once", grants.SequenceEqual(new[] { (a, 10L, key), (b, 22L, key) }));
+        Check("finished and abandoned fights expire", (bool)Call(first, "Expired", 147d)
+            && !(bool)Call(other, "Expired", 260d) && (bool)Call(other, "Expired", 260.01));
+        Hit(other, null, 90, 199);
+        var local = Reward(other, 200);
+        local.Add((null, 90));
+        Call(other, "Confirm", grant);
+        Check("connected listen host can receive remote-distance credit", grants.Last() == (null, 90L, key));
+        object despawn = Fight();
+        Hit(despawn, a, 10, 201);
+        Call(despawn, "Confirm", grant);
+        Check("destroying a boss without a confirmed death notice grants nothing", grants.Count == 3);
     }
 
     private static void VerifyGlobalKeyQueries(Assembly plugin)

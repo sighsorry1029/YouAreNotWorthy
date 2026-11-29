@@ -97,8 +97,8 @@ rank에는 포함하지 않지만, 읽기 쉬움을 위해 맨 위에 두는 것
 동작 규칙:
 
 - 비플레이어 `Character`의 죽음만 대상으로 한다.
-- 공격자 또는 막타를 판정하지 않는다.
-- 죽은 prefab의 위치에서 XYZ 직선거리 64m 미만에 있는 활성 플레이어 모두에게 key를 지급한다.
+- 죽은 prefab의 위치에서 XYZ 직선거리 64m 미만에 있는 활성 플레이어 모두에게 공격 여부와 관계없이 key를 지급한다.
+- 보스의 경우 최근 직접 피해를 준 캐릭터도 추가로 지급받을 수 있다(7.3절). 막타에 별도 보상은 없다.
 - 한 rule의 여러 prefab은 같은 key를 지급한다.
 - counter, biome, 설정 가능한 radius, notification 조건은 없다.
 - 비교 전에 공백과 끝의 `(Clone)`을 제거하며 대소문자는 무시한다.
@@ -453,8 +453,17 @@ Personal boolean key write는 world에 기록하지 않고 사건 위치 64m 안
 - `Vegvisir.Interact`: Vegvisir 위치
 - 별도 위치가 없는 일반 mod/console write: 요청 플레이어 위치 fallback
 
-요청 플레이어도 반경 조건을 만족할 때만 지급되며, 64m 밖의 플레이어나 막타자를 강제로
-포함하지 않는다. Fallback 요청 플레이어를 찾지 못하면 world write는 차단하지만 위치를
+보스 처치 시에는 같은 보스에게 마지막으로 직접 피해를 준 지 기본 60초 이내인 캐릭터도
+거리에 관계없이 지급받는다. 호스트 또는 데디케이트 서버의
+`BepInEx/config/sighsorry.YouAreNotWorthy.cfg`에서 `[Progression]` 아래
+`BossDamageCreditSeconds`로 시간을 조정할 수 있다. 서버가 이 값을 클라이언트에
+동기화하며, `0`으로 설정하면 거리 조건으로만 지급한다. 공격 후 포탈을
+탔거나 다른 플레이어가 보스 시뮬레이션을 넘겨받아도 같은 캐릭터로 계속 접속해 있으면
+인정된다. 64m 안에서는 공격할 필요가 없다. 기록은 보스 개체별이며 펫의 공격이나
+화상·독의 후속 피해는 시간을 갱신하지 않는다. 설정 변경이나 월드 재시작 시 전투 기록은
+초기화된다. 일반 몬스터 또는 제단 등의 상호작용에는 추가 지급을 적용하지 않는다.
+
+Fallback 요청 플레이어를 찾지 못하면 world write는 차단하지만 위치를
 추측해 personal key를 지급하지 않는다. 공유/value key write는 Vanilla대로 world에
 저장한다.
 
@@ -646,7 +655,7 @@ version을 요구하며 `keys.reference.yml`과 `items.reference.yml`은 동기�
 11. admin 단독, debug 단독, admin+debug를 구분해 시험한다.
 12. 두 YAML을 하나씩 잘못 편집해 해당 파일의 이전 LKG만 유지되고 다른 설정은 정상 reload되는지
     확인한다.
-13. 사망·Hildir 반납·OfferingBowl·Vegvisir 사건의 XYZ 거리 63.9m/64m/64.1m 경계를 확인한다. 정확히 64m는 지급 대상에서 제외된다.
+13. 사망·Hildir 반납·OfferingBowl·Vegvisir 사건의 XYZ 거리 63.9m/64m/64.1m 경계를 확인한다. 거리 조건만으로는 정확히 64m부터 지급 대상에서 제외된다. 보스 시험 시 `BossDamageCreditSeconds = 0`으로 거리 지급만 확인할 수 있다.
 14. 비관리자/관리자, 잘못된 SteamID64, 로그아웃한 대상, `add`/`list`/`remove`, 제거 뒤
     정상 사건에 의한 재지급을 확인한다.
 15. 같은 character ID를 복제한 서로 다른 Steam 계정이 접속해도 SteamID64가 일치하는

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Ranged fighters can now earn a boss's progression key at any distance if they dealt direct damage to that boss in the last 60 seconds and stayed connected on the same character. Players less than 64 metres from the kill still qualify without attacking.
+- Set `BossDamageCreditSeconds` under `[Progression]` in the host or dedicated server’s `sighsorry.YouAreNotWorthy.cfg` to adjust the window, or set it to `0` for distance-only rewards. Pet attacks and later fire or poison damage do not refresh the timer.
+- Install YNW 1.1.2 on the host or dedicated server and on every client.
+
 ## 1.1.1
 
 - Fix a Valheim 1.0.30 startup error that disabled YNW when it read `defeated_queen` in `progression.yml`, including the built-in default. Existing configurations work without edits.

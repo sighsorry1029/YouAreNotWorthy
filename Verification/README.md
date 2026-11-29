@@ -51,6 +51,13 @@ plugin DLLs first and use the same game installation for both runs.
 
 ## What it verifies
 
+- Boss damage credit uses the compiled server ledger with distinct peer objects,
+  character profiles and boss encounters. Checks cover the exact time boundary,
+  a refreshed hit, ownership handoff, a late hit following removal, nearby
+  recipients, duplicate reports and a replacement connection. The original
+  game's damage callback signature and Harmony targets are also checked.
+  These isolated checks do not open a multiplayer connection.
+
 - Personal/shared key classification, embedded default YAML validation/index compilation,
   the same read-only checks for the selected game's local progression.yml when present, and the
   1.0 spawn precheck followed by refusal when no eligible player exists.

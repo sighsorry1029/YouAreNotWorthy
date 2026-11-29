@@ -214,7 +214,8 @@ internal static class PlayerKeys
     internal static bool TryRequestPersonalKeyAt(
         string? personalKey,
         Vector3 eventPosition,
-        bool originatedAsGlobalKey = false)
+        bool originatedAsGlobalKey = false,
+        ZDOID bossId = default)
     {
         if (!TryValidateRequestedPersonalKey(personalKey, out string canonicalKey))
         {
@@ -223,6 +224,9 @@ internal static class PlayerKeys
 
         try
         {
+            if (!bossId.IsNone() && BossDamageCredit.TryReportDeath(bossId, canonicalKey, eventPosition))
+                return true;
+
             if ((Object?)ZNet.instance != null && ZNet.instance.IsServer())
             {
                 if (originatedAsGlobalKey)
@@ -255,7 +259,8 @@ internal static class PlayerKeys
         }
     }
 
-    private static bool TryDistributePersonalKeyAt(string? personalKey, Vector3 eventPosition)
+    internal static bool TryDistributePersonalKeyAt(string? personalKey, Vector3 eventPosition,
+        Action<ZNetPeer?, long>? outsideRadius = null)
     {
         if (!ProgressionIndex.TryRegisterPersonalKey(personalKey, out string canonicalKey))
         {
@@ -268,10 +273,12 @@ internal static class PlayerKeys
             return false;
         }
 
-        if (TryGetLocalServerPlayerPosition(out Vector3 localPosition)
-            && IsWithinGrantRadius(localPosition, eventPosition))
+        if (TryGetLocalServerPlayerPosition(out Vector3 localPosition))
         {
-            _ = MutateLocal(canonicalKey, add: true);
+            if (IsWithinGrantRadius(localPosition, eventPosition))
+                _ = MutateLocal(canonicalKey, add: true);
+            else
+                outsideRadius?.Invoke(null, Player.m_localPlayer.GetPlayerID());
         }
 
         foreach (ZNetPeer peer in net.GetConnectedPeers())
@@ -284,6 +291,7 @@ internal static class PlayerKeys
             Vector3 peerPosition = character.GetPosition();
             if (!IsWithinGrantRadius(peerPosition, eventPosition))
             {
+                outsideRadius?.Invoke(peer, character.GetLong(ZDOVars.s_playerID, 0L));
                 continue;
             }
 
@@ -417,7 +425,7 @@ internal static class PlayerKeys
                && Vector3.Distance(playerPosition, eventPosition) < PersonalKeyGrantRadius;
     }
 
-    private static bool TryValidateRequestedPersonalKey(string? key, out string canonicalKey)
+    internal static bool TryValidateRequestedPersonalKey(string? key, out string canonicalKey)
     {
         string candidate = (key ?? string.Empty).Trim();
         if (candidate.Length == 0 || candidate.Length > MaxPersonalKeyLength)
@@ -438,7 +446,7 @@ internal static class PlayerKeys
         return ProgressionIndex.TryRegisterPersonalKey(candidate, out canonicalKey);
     }
 
-    private static bool IsFinite(Vector3 position)
+    internal static bool IsFinite(Vector3 position)
     {
         return !float.IsNaN(position.x)
                && !float.IsInfinity(position.x)
