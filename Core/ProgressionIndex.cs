@@ -49,6 +49,7 @@ internal static class ProgressionIndex
     {
         internal Dictionary<string, List<string>> DefeatKeysByPrefab { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, List<string>> DefeatPrefabsByKey { get; } = new(StringComparer.Ordinal);
+        internal HashSet<string> ExplicitItems { get; } = new(StringComparer.OrdinalIgnoreCase);
         internal Dictionary<string, CompiledItemTier> ItemTiersByResource { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, int> ItemTierRanksByKey { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, string> PersonalKeys { get; } = new(StringComparer.Ordinal);
@@ -147,6 +148,15 @@ internal static class ProgressionIndex
     {
         string normalized = ValheimNameUtils.NormalizeResourceName(resourceName);
         return _current.ItemTiersByResource.TryGetValue(normalized, out tier);
+    }
+
+    // Normal tier matching folds punctuation and aliases. Opting a hidden prefab back
+    // in requires its own ID or a deliberately configured localization token.
+    internal static bool IsExplicitItem(string prefabName, string token)
+    {
+        return _current.ExplicitItems.Contains(prefabName)
+               || (token?.StartsWith("$", StringComparison.Ordinal) == true
+                   && _current.ExplicitItems.Contains(token));
     }
 
     internal static bool TryGetItemTierKeyRank(string? key, out int rank)
@@ -289,6 +299,7 @@ internal static class ProgressionIndex
                         $"Resource '{resource}' is assigned to more than one item tier.");
                 }
 
+                index.ExplicitItems.Add(resource.Trim());
                 index.ItemTiersByResource[normalized] = compiled;
             }
         }

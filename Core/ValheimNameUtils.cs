@@ -99,27 +99,6 @@ internal static class ValheimNameUtils
         return item.m_shared?.m_name ?? string.Empty;
     }
 
-    internal static IEnumerable<string> EnumerateItemResourceNames(ItemDrop.ItemData? item)
-    {
-        if (item == null)
-        {
-            yield break;
-        }
-
-        string prefabName = GetItemPrefabName(item);
-        if (!string.IsNullOrWhiteSpace(prefabName))
-        {
-            yield return prefabName;
-        }
-
-        string sharedName = item.m_shared?.m_name ?? "";
-        if (!string.IsNullOrWhiteSpace(sharedName)
-            && !string.Equals(sharedName, prefabName, StringComparison.OrdinalIgnoreCase))
-        {
-            yield return sharedName;
-        }
-    }
-
     internal static IEnumerable<GameObject> EnumerateRegisteredPrefabs(ZNetScene scene)
     {
         HashSet<int> seen = new();

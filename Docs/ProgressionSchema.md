@@ -388,11 +388,18 @@ reference를 생성한다.
 - 일반 장비, consumable, ammo는 유효한 inventory icon이 있을 때만 기록한다. 이는 VNEI가
   Humanoid의 내부 공격 item과 player-facing item을 가를 때 사용하는 가벼운 신호를 차용한
   것이다. Door key와 명시적인 OfferingBowl/ItemStand item은 icon이 없어도 유지한다.
-- VNEI 0.17.5의 내장 기본 blacklist에 속한 prefab은 reference에서 제외한다. VNEI DLL,
-  실행 중 설정, 사용자 blacklist에는 의존하지 않는 YNW 내부 고정 목록이다.
-- blacklist item의 prefab 이름 또는 내부 item token을 tier의 `resources`에 직접 명시하면
-  reference 제외를 해제한다. 생산 경로로 tier를 상속한 것만으로는 직접 명시로 보지 않는다.
-  이 예외는 원래 YNW의 최종 사용 제한 후보인 item에만 적용하므로 일반 Material을 새로 싣지 않는다.
+- InventorySlots 도감을 참고한 고정 ID 66개는 일반 사용·장착·장비 재검사와 참고표에서 기본 제외한다.
+  확인한 FW_·SP_ 53개와 ShieldIronSquare, ShieldKnight, IceShoes, IceSkates 등이 해당한다.
+  접두사가 같은 새 모드 아이템은 계속 평가한다. 다른 모드의 설치 여부나 개인 도감 설정은 읽지 않는다.
+- `progression.yml`의 tier `resources`에 프리팹 ID를 그대로 넣으면 다시 평가한다(대소문자 무시).
+  `$item_...` 토큰 자체를 적으면 해당 토큰을 공유하는 항목도 다시 평가한다. 표시 이름이나 제작 경로
+  상속만으로는 복원되지 않는다. 복원 후에는 직접 지정과 생산 경로를 조합하는 기존 키 계산을 유지한다.
+- 로컬·원격 아이템 API에서도 제외된 항목은 요구 키가 없다. 정적으로 확인된 문·제물·거치대 대상은
+  제한과 참고표를 유지한다. 런타임에 추가된 문이나 제물도 상호작용 순간에 기존 검사를 수행한다.
+  재료 그래프와 비활성 레시피 처리는 그대로다. 예를 들어 기본 ShieldIronSquare는 일반 장착 시
+  철의 키를 요구하지 않지만, 다른 아이템의 재료로 쓰이면 기존처럼 철의 조건이 전파될 수 있다.
+- 나머지 VNEI 0.17.5 고정 제외 항목은 기존처럼 참고표에만 적용한다. 직접 지정한 사용 대상은
+  다시 표시한다. 일반 Material은 직접 지정해도 사용 대상이 아니면 싣지 않는다.
 - tier 전파에만 쓰이고 직접 제한 행동이 없는 일반 재료는 싣지 않는다. ItemStand의 명시적
   boss-item과 supported-item은 icon 없이도 포함하고, supported-type은 icon이 있는 item만 포함한다.
   broad allow-all stand나 runtime에서만 바뀐 공물은 reference에 없을 수 있다. 실제 소환 제한은

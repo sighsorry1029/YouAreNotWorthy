@@ -55,6 +55,71 @@ internal static class Program
         return false;
     }
 
+    private static void VerifyItemExclusions(Assembly plugin)
+    {
+        Type evaluator = plugin.GetType("YouAreNotWorthy.RestrictionEvaluator", true);
+        Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
+        Type loader = plugin.GetType("YouAreNotWorthy.ProgressionConfigLoader", true);
+        FieldInfo current = index.GetField("_current", All);
+        object original = current.GetValue(null);
+        MethodInfo excluded = evaluator.GetMethod("IsExcluded", All);
+        object state = Activator.CreateInstance(evaluator.GetNestedType("ResolverState", All), true);
+        bool Skip(string prefab, string token = "$item_example") =>
+            (bool)excluded.Invoke(null, new object[] { prefab, token, state });
+        void Load(string yaml)
+        {
+            object[] args = { yaml, "item exclusion test", null };
+            Check("test progression parses", (bool)loader.GetMethod("TryParseAndValidate", All).Invoke(null, args));
+            index.GetMethod("Configure", All).Invoke(null, new[] { args[2] });
+        }
+
+        try
+        {
+            ItemDrop.ItemData Template(SharedData shared)
+            {
+                var item = (ItemDrop.ItemData)RuntimeHelpers.GetUninitializedObject(typeof(ItemDrop.ItemData));
+                item.m_shared = shared;
+                return item;
+            }
+            void Index(ItemDrop.ItemData item, string name) =>
+                state.GetType().GetMethod("IndexTemplate", All).Invoke(state, new object[] { item, name });
+            string Name(ItemDrop.ItemData item) =>
+                (string)state.GetType().GetMethod("ExcludedTemplateName", All).Invoke(state, new object[] { item });
+            SharedData Shared() => (SharedData)RuntimeHelpers.GetUninitializedObject(typeof(SharedData));
+            var shared = Shared();
+            var shield = Template(shared);
+            Index(shield, "ShieldIronSquare");
+            Index(shield, "ShieldIronSquare");
+            Check("detached clone uses only unique shared identity", Name(Template(shared)) == "ShieldIronSquare"
+                && Name(Template(Shared())) == null);
+            Index(Template(shared), "PlayableModShield");
+            Check("ambiguous clone keeps restriction, exact template remains identifiable",
+                Name(Template(shared)) == null && Name(shield) == "ShieldIronSquare");
+            var reversed = Shared();
+            Index(Template(reversed), "PlayableModShield");
+            Index(Template(reversed), "ShieldIronSquare");
+            Check("ambiguous shared identity is order independent", Name(Template(reversed)) == null);
+
+            Load("Meadows: [Iron, AxeBronze]");
+            Check("NPC copies and inactive shield excluded", Skip("FW_AxeBronze", "$item_axebronze")
+                && Skip("SP_AxeBronze") && Skip("ShieldIronSquare"));
+            Check("other mod prefixes and regular shield unaffected", !Skip("FW_Custom")
+                && !Skip("SP_Custom") && !Skip("ShieldIronTower"));
+            Load("Meadows: [shieldironsquare, FW_AxeBronze]");
+            Check("direct prefab opts in only that copy", !Skip("ShieldIronSquare")
+                && !Skip("FW_AxeBronze") && Skip("SP_AxeBronze"));
+            Load("Meadows: ['$item_example']");
+            Check("literal token opts in matching copies", !Skip("SP_AxeBronze")
+                && Skip("FW_AxeBronze", "$item_other"));
+            Load("{}");
+            Check("reload removes previous opt-in", Skip("ShieldIronSquare"));
+            var interactions = (HashSet<string>)state.GetType().GetProperty("InteractionPrefabs", All).GetValue(state);
+            interactions.Add("ShieldIronSquare");
+            Check("interaction exception uses prefab identity", !Skip("ShieldIronSquare") && Skip("ShieldKnight"));
+        }
+        finally { current.SetValue(null, original); }
+    }
+
     private static void VerifyItemUseApi(Assembly plugin)
     {
         Type api = plugin.GetType("YouAreNotWorthy.YouAreNotWorthyApi", true);
@@ -185,6 +250,7 @@ internal static class Program
         VerifyBossDamageCredit(plugin);
         VerifyRebirthGrants(plugin);
         VerifyCreatureConditionQueries(plugin);
+        VerifyItemExclusions(plugin);
         VerifyItemUseApi(plugin);
         VerifyPatchTargets(plugin);
         VerifyLocationIconQueries(plugin);

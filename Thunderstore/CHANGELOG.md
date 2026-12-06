@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.4
+
+- Skip ordinary use and equipment restrictions for 66 specific NPC and test items, including `ShieldIronSquare` and selected `FW_` and `SP_` prefabs. These items also disappear from `items.reference.yml` by default. Other mods can still use the same prefixes.
+- To restore a restriction, add the exact prefab ID to a tier's `resources` in `progression.yml`. A shared `$item_` token can affect multiple items.
+- Keep door and offering checks and recipe-based progression for other items. Equipment rechecks, InventorySlots integration and public API v2 now use the same default exclusions. No new dependency is required.
+- Update the host or dedicated server and all clients together.
+
 ## 1.1.3
 
 - Support rebirth in the optional LevelNStat mod. YNW checks the recipient, generation and event time so delayed boss rewards cannot restore progress from a previous generation. Automatic grants pause during the return flight.

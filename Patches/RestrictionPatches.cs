@@ -39,7 +39,7 @@ internal static class ItemRestriction
     internal static bool TryBlock(
         Player player,
         ItemDrop.ItemData item,
-        bool forceItemUse = false,
+        ItemUseContext context = ItemUseContext.Normal,
         bool showMessage = true)
     {
         try
@@ -48,7 +48,7 @@ internal static class ItemRestriction
                     player,
                     item,
                     out CompiledItemTier requirement,
-                    forceItemUse))
+                    context))
             {
                 return false;
             }
@@ -213,7 +213,7 @@ internal static class DoorInteractRestrictionPatch
 
         ItemDrop.ItemData? keyItem = player.GetInventory().GetItem(keyName);
         if (keyItem == null
-            || !ItemRestriction.TryBlock(player, keyItem, forceItemUse: true))
+            || !ItemRestriction.TryBlock(player, keyItem, ItemUseContext.Interaction))
         {
             return true;
         }
@@ -246,7 +246,7 @@ internal static class DoorUseItemRestrictionPatch
             || !DoorKeyRestriction.TryGetKeyName(__instance, out string keyName)
             || !string.Equals(item.m_shared.m_name, keyName, StringComparison.Ordinal)
             || !DoorKeyRestriction.CanEvaluateUse(__instance)
-            || !ItemRestriction.TryBlock(player, item, forceItemUse: true))
+            || !ItemRestriction.TryBlock(player, item, ItemUseContext.Interaction))
         {
             return true;
         }
@@ -276,7 +276,7 @@ internal static class OfferingBowlUseItemRestrictionPatch
                 item.m_shared.m_name,
                 __instance.m_bossItem.m_itemData.m_shared.m_name,
                 StringComparison.Ordinal)
-            || !ItemRestriction.TryBlock(player, item, forceItemUse: true))
+            || !ItemRestriction.TryBlock(player, item, ItemUseContext.Interaction))
         {
             return true;
         }
@@ -367,7 +367,7 @@ internal static class OfferingBowlItemStandRestrictionPatch
                         player,
                         itemDrop.m_itemData,
                         out CompiledItemTier requirement,
-                        forceItemUse: true)
+                        ItemUseContext.Interaction)
                     && (highestMissingRequirement == null
                         || requirement.Rank > highestMissingRequirement.Rank))
                 {
@@ -598,7 +598,7 @@ internal static class InventorySlotsCanUseSpecialSlotRestrictionPatch
             || !ItemRestriction.TryBlock(
                 player,
                 item,
-                forceItemUse: true,
+                ItemUseContext.Equipment,
                 showMessage: false))
         {
             return;
@@ -666,7 +666,7 @@ internal static class InventorySlotsTryEquipIntoSlotRestrictionPatch
                 __args,
                 out Player player,
                 out ItemDrop.ItemData item)
-            || !ItemRestriction.TryBlock(player, item, forceItemUse: true))
+            || !ItemRestriction.TryBlock(player, item, ItemUseContext.Equipment))
         {
             return true;
         }

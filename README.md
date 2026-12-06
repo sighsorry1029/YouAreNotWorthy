@@ -46,6 +46,8 @@ BlackForest:
 
 To remove the key requirement from one tier, list its resources directly under its name, as shown for `Meadows`. The names group items regardless of the biome the player is in.
 
+YNW skips selected NPC and test items, including `ShieldIronSquare`, for ordinary equipment and consumption. To restore one, add its prefab name to a tier's `resources`. Door and offering checks still apply. The generated `items.reference.yml` shows the current requirements.
+
 **Want personal raids and spawns with no item restrictions?** Keep your existing `defeatKeys` section and remove all item tiers. If you also want to turn off custom creature-kill grants, replace the **entire contents** of `progression.yml` with `{}`. Built-in boss progression still works in either case.
 
 **Map icons** use a separate file, `locations.yml`. For example, `Vendor_BlackForest: defeated_eikthyr` reveals Haldor’s location icon after the character earns Eikthyr’s key. Use the location prefab name, including when Expand World Data supplies a custom icon. To show all location icons allowed by the game and other mods, put `{}` in this file as its entire contents.

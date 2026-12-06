@@ -24,35 +24,60 @@ internal readonly struct GuardedItemReference
     internal string RequiredKey { get; }
 }
 
+internal enum ItemUseContext
+{
+    Normal,
+    Equipment,
+    Interaction
+}
+
 internal static class RestrictionEvaluator
 {
-    // Snapshot of VNEI 0.17.5's embedded ItemBlacklist.json. This is used only
-    // to keep the generated item reference focused; YNW does not depend on VNEI.
+    // Reviewed InventorySlots codex IDs. Never match a prefix or a display name.
+    // Keep these nodes in the production graph for other outputs and forced interactions.
+    private static readonly HashSet<string> DefaultExclusions = new(StringComparer.Ordinal)
+    {
+        "CapeTest", "DvergerArbalest", "DvergerArbalest_shoot",
+        "FW_ArmorBronzeChest", "FW_ArmorBronzeLegs", "FW_ArmorFenringChest",
+        "FW_ArmorFenringLegs", "FW_ArmorMageChest", "FW_ArmorMageChest_Ashlands",
+        "FW_ArmorMageLegs", "FW_ArmorMageLegs_Ashlands", "FW_ArmorPaddedCuirass",
+        "FW_ArmorPaddedGreaves", "FW_ArmorTrollLeatherChest", "FW_ArmorTrollLeatherLegs",
+        "FW_AxeBronze", "FW_BattleaxeCrystal", "FW_BowDraugrFang",
+        "FW_CapeLinen", "FW_CapeTrollHide", "FW_CapeWolf",
+        "FW_HelmetBronze", "FW_KnifeSilver", "FW_KnifeSkollAndHati",
+        "FW_ShieldBlackmetalTower", "FW_StaffFireball", "FW_StaffLightning",
+        "FW_SwordBlackmetal", "HealthUpgrade_Bonemass", "HealthUpgrade_GDKing",
+        "IceShoes", "IceSkates", "SP_ArmorBronzeChest",
+        "SP_ArmorBronzeLegs", "SP_ArmorDress1", "SP_ArmorFenringChest",
+        "SP_ArmorFenringLegs", "SP_ArmorLeatherLegs", "SP_ArmorMageChest",
+        "SP_ArmorMageChest_Ashlands", "SP_ArmorMageLegs", "SP_ArmorMageLegs_Ashlands",
+        "SP_ArmorPaddedCuirass", "SP_ArmorPaddedGreaves", "SP_ArmorTrollLeatherChest",
+        "SP_ArmorTrollLeatherLegs", "SP_ArmorTunic5", "SP_AxeBronze",
+        "SP_BattleaxeCrystal", "SP_BowDraugrFang", "SP_CapeLinen",
+        "SP_CapeTrollHide", "SP_CapeWolf", "SP_HelmetBronze",
+        "SP_KnifeSilver", "SP_KnifeSkollAndHati", "SP_ShieldBlackmetalTower",
+        "SP_StaffFireball", "SP_StaffLightning", "SP_SwordBlackmetal",
+        "ShieldIronSquare", "ShieldKnight", "StaminaUpgrade_Greydwarf",
+        "StaminaUpgrade_Troll", "StaminaUpgrade_Wraith", "TorchMist",
+    };
+
+    // Remaining VNEI 0.17.5 entries affect only the generated reference.
     private static readonly HashSet<string> VneiDefaultBlacklistedPrefabs =
         new(StringComparer.Ordinal)
         {
             "Rock_destructible_test",
             "Player",
             "TrainingDummy",
-            "HealthUpgrade_Bonemass",
-            "HealthUpgrade_GDKing",
-            "StaminaUpgrade_Greydwarf",
-            "StaminaUpgrade_Troll",
-            "StaminaUpgrade_Wraith",
             "IronOre",
             "MineRock_Iron",
             "Pickable_BogIronOre",
             "Trailership",
             "FirTree_oldLog",
             "TrophyDraugrFem",
-            "CapeTest",
-            "DvergerArbalest",
-            "DvergerArbalest_shoot",
             "DvergerStaffSupport",
             "DvergerTest",
             "EvilHeart_Forest",
             "EvilHeart_Swamp",
-            "TorchMist",
             "FishAnglerRaw",
             "fallenvalkyrie_screech",
             "fallenvalkyrie_swoopattack",
@@ -70,6 +95,40 @@ internal static class RestrictionEvaluator
         internal Dictionary<SharedData, CompiledItemTier> DirectTiers { get; } = new();
         internal Dictionary<SharedData, List<SharedData[]>> InputPaths { get; } = new();
         internal Dictionary<SharedData, CompiledItemTier?> ResolvedTiers { get; } = new();
+        // ObjectDB templates used by tooltips may have no m_dropPrefab. SharedData and
+        // localized names can be identical for an NPC copy and a usable player item.
+        private readonly Dictionary<ItemDrop.ItemData, string?> _templates = new();
+        private readonly Dictionary<SharedData, string?> _sharedTemplates = new();
+
+        internal void IndexTemplate(ItemDrop.ItemData item, string prefabName)
+        {
+            // Record ordinary items too. A detached clone can inherit an exclusion
+            // only if no other registered prefab owns this exact SharedData instance.
+            RecordOwner(_templates, item, prefabName);
+            RecordOwner(_sharedTemplates, item.m_shared, prefabName);
+        }
+
+        private static void RecordOwner<T>(Dictionary<T, string?> owners, T data, string prefabName)
+            where T : class
+        {
+            if (!owners.TryGetValue(data, out string? existing))
+            {
+                owners.Add(data, DefaultExclusions.Contains(prefabName) ? prefabName : null);
+            }
+            else if (existing != null && existing != prefabName)
+            {
+                owners[data] = null;
+            }
+        }
+
+        internal string? ExcludedTemplateName(ItemDrop.ItemData item)
+        {
+            if (_templates.TryGetValue(item, out string? prefabName)) return prefabName;
+            return _sharedTemplates.TryGetValue(item.m_shared, out prefabName) ? prefabName : null;
+        }
+
+
+        internal HashSet<string> InteractionPrefabs { get; } = new(StringComparer.Ordinal);
         internal HashSet<SharedData> GuardedInteractionItems { get; } = new();
         internal HashSet<string> ReferenceInteractionItemNames { get; } =
             new(StringComparer.Ordinal);
@@ -90,7 +149,7 @@ internal static class RestrictionEvaluator
         Player? player,
         ItemDrop.ItemData? item,
         out CompiledItemTier requirement,
-        bool forceItemUse = false)
+        ItemUseContext context = ItemUseContext.Normal)
     {
         requirement = null!;
         if ((Object?)player == null
@@ -102,13 +161,22 @@ internal static class RestrictionEvaluator
             return false;
         }
 
-        if (!forceItemUse && !IsGuardedItem(item))
+        ResolverState? state = EnsureResolver();
+        if (context == ItemUseContext.Normal && !IsGuardedItem(item, state))
         {
             return false;
         }
 
-        if (!TryResolveTier(item, out CompiledItemTier tier)
-            || string.IsNullOrEmpty(tier.RequiredKey)
+        string? prefabName = (Object?)item.m_dropPrefab != null
+            ? Utils.GetPrefabName(item.m_dropPrefab!.name)
+            : state?.ExcludedTemplateName(item);
+        if (context != ItemUseContext.Interaction && IsExcluded(prefabName, item.m_shared.m_name, state))
+        {
+            return false;
+        }
+
+        CompiledItemTier? tier = ResolveEffectiveTier(item, state, DirectTierForNames(prefabName, item.m_shared.m_name));
+        if (tier == null || string.IsNullOrEmpty(tier.RequiredKey)
             || PlayerKeys.HasNativeKey(player, tier.RequiredKey))
         {
             return false;
@@ -118,9 +186,11 @@ internal static class RestrictionEvaluator
         return true;
     }
 
-    internal static bool IsGuardedItem(ItemDrop.ItemData? item)
+    private static bool IsExcluded(string? prefabName, string token, ResolverState? state)
     {
-        return IsGuardedItem(item, EnsureResolver());
+        return prefabName != null && DefaultExclusions.Contains(prefabName)
+               && state?.InteractionPrefabs.Contains(prefabName) != true
+               && !ProgressionIndex.IsExplicitItem(prefabName, token);
     }
 
     internal static bool TryCreateGuardedItemReferenceSnapshot(
@@ -146,7 +216,8 @@ internal static class RestrictionEvaluator
             ItemDrop.ItemData? item = itemDrop?.m_itemData;
             string prefabName = ValheimNameUtils.GetPrefabName(prefab);
             if (item?.m_shared == null
-                || prefabName.Length == 0)
+                || prefabName.Length == 0
+                || IsExcluded(prefabName, item.m_shared.m_name, state))
             {
                 continue;
             }
@@ -154,7 +225,8 @@ internal static class RestrictionEvaluator
             CompiledItemTier? direct = FindDirectTier(item, prefabName);
             bool directlyConfigured = direct != null;
             bool defaultBlacklisted = VneiDefaultBlacklistedPrefabs.Contains(prefabName);
-            bool allowWithoutInventoryIcon = defaultBlacklisted && directlyConfigured;
+            bool allowWithoutInventoryIcon = directlyConfigured
+                && (defaultBlacklisted || DefaultExclusions.Contains(prefabName));
             if (!IsReferenceGuardCandidate(item, state, allowWithoutInventoryIcon)
                 || (defaultBlacklisted && !directlyConfigured)
                 || !seenPrefabs.Add(prefabName))
@@ -186,7 +258,7 @@ internal static class RestrictionEvaluator
         {
             if (item == null
                 || (!item.m_equipped && !((Humanoid)player).IsItemEquiped(item))
-                || !TryGetMissingRequirement(player, item, out _, forceItemUse: true))
+                || !TryGetMissingRequirement(player, item, out _, ItemUseContext.Equipment))
             {
                 continue;
             }
@@ -236,26 +308,7 @@ internal static class RestrictionEvaluator
                && item.m_shared.m_icons.Any(static icon => (Object?)icon != null);
     }
 
-    private static bool TryResolveTier(ItemDrop.ItemData item, out CompiledItemTier tier)
-    {
-        CompiledItemTier? direct = FindDirectTier(item);
-        CompiledItemTier? resolved = ResolveEffectiveTier(
-            item,
-            EnsureResolver(),
-            direct);
-
-        if (resolved == null)
-        {
-            tier = null!;
-            return false;
-        }
-
-        tier = resolved;
-        return true;
-    }
-
-    // Unlike TryResolveTier, false means unavailable, not a successfully resolved
-    // item without a tier. Remote authorization must not fail open on a cache failure.
+    // False means unavailable. Remote authorization must not fail open on a cache failure.
     internal static bool TryGetItemUseRequirement(string prefabName, out string requiredKey)
     {
         requiredKey = string.Empty;
@@ -265,6 +318,13 @@ internal static class RestrictionEvaluator
         if (state == null || item?.m_shared == null)
         {
             return false;
+        }
+
+        // Use the actual prefab identity even when ObjectDB resolved a caller-supplied alias.
+        prefabName = itemDrop!.gameObject.name;
+        if (IsExcluded(prefabName, item.m_shared.m_name, state))
+        {
+            return true;
         }
 
         requiredKey = ResolveEffectiveTier(item, state, FindDirectTier(item, prefabName))?.RequiredKey
@@ -367,6 +427,10 @@ internal static class RestrictionEvaluator
         {
             ItemDrop? itemDrop = prefab?.GetComponent<ItemDrop>();
             RegisterItem(state, itemDrop);
+            if (itemDrop?.m_itemData?.m_shared != null)
+            {
+                state.IndexTemplate(itemDrop.m_itemData, prefab!.name);
+            }
             RegisterFeastInputPath(state, prefab, itemDrop);
         }
 
@@ -519,6 +583,7 @@ internal static class RestrictionEvaluator
 
         RegisterItem(state, itemDrop);
         state.GuardedInteractionItems.Add(itemDrop.m_itemData.m_shared);
+        state.InteractionPrefabs.Add(itemDrop.gameObject.name);
         state.ReferenceInteractionItemNames.Add(itemDrop.m_itemData.m_shared.m_name);
     }
 
@@ -532,6 +597,7 @@ internal static class RestrictionEvaluator
         }
 
         RegisterItem(state, itemDrop);
+        state.InteractionPrefabs.Add(itemDrop.gameObject.name);
         state.ReferenceInteractionItemNames.Add(itemDrop.m_itemData.m_shared.m_name);
     }
 
@@ -813,22 +879,28 @@ internal static class RestrictionEvaluator
         ItemDrop.ItemData item,
         string? explicitPrefabName = null)
     {
+        string prefabName = ValheimNameUtils.GetItemPrefabName(item);
+        CompiledItemTier? direct = DirectTierForNames(prefabName, item.m_shared.m_name);
+        return !string.IsNullOrWhiteSpace(explicitPrefabName)
+               && !string.Equals(explicitPrefabName, prefabName, StringComparison.OrdinalIgnoreCase)
+               && ProgressionIndex.TryGetItemTier(explicitPrefabName, out CompiledItemTier explicitTier)
+            ? Higher(direct, explicitTier)
+            : direct;
+    }
+
+    private static CompiledItemTier? DirectTierForNames(string? prefabName, string token)
+    {
         CompiledItemTier? direct = null;
-        if (!string.IsNullOrWhiteSpace(explicitPrefabName)
-            && ProgressionIndex.TryGetItemTier(explicitPrefabName, out CompiledItemTier explicitTier))
+        if (!string.IsNullOrWhiteSpace(prefabName) && ProgressionIndex.TryGetItemTier(prefabName, out CompiledItemTier tier))
         {
-            direct = explicitTier;
+            direct = tier;
         }
 
-        foreach (string name in ValheimNameUtils.EnumerateItemResourceNames(item))
-        {
-            if (ProgressionIndex.TryGetItemTier(name, out CompiledItemTier candidate))
-            {
-                direct = Higher(direct, candidate);
-            }
-        }
-
-        return direct;
+        return !string.IsNullOrWhiteSpace(token)
+               && !string.Equals(prefabName, token, StringComparison.OrdinalIgnoreCase)
+               && ProgressionIndex.TryGetItemTier(token, out CompiledItemTier sharedTier)
+            ? Higher(direct, sharedTier)
+            : direct;
     }
 
     private static CompiledItemTier? Higher(CompiledItemTier? left, CompiledItemTier? right)
