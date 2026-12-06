@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using BepInEx.Bootstrap;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -17,8 +20,9 @@ internal enum PersonalKeyMutationResult : byte
 
 internal static class PlayerKeys
 {
-    private const string RpcSetPlayerKeyDirect = "YNW_SetPlayerKeyDirect";
-    private const string RpcDistributePersonalKeyAt = "YNW_DistributePersonalKeyAt";
+    internal const string GrantRpc = "YNW_GrantPersonalKeyV2";
+    private static readonly int GenerationHash = "LevelNStat_RebirthCount".GetStableHashCode();
+    private const string RpcDistributePersonalKeyAt = "YNW_DistributePersonalKeyAtV2";
     private const int MaxPersonalKeyLength = 256;
     internal const float PersonalKeyGrantRadius = 64f;
 
@@ -106,25 +110,76 @@ internal static class PlayerKeys
         return removed ? PersonalKeyMutationResult.Removed : PersonalKeyMutationResult.NotPresent;
     }
 
-    private static void GrantToPeer(ZNetPeer? peer, string canonicalKey)
+    // LevelNStat mirrors the completed rebirth count. Without that optional
+    // mirror, ordinary deaths and respawns stay in generation zero.
+    internal static int Generation(ZDO character) => character.GetInt(GenerationHash, 0);
+
+    internal static bool ValidTime(double time) => !double.IsNaN(time) && !double.IsInfinity(time);
+
+    internal static bool AcceptsGrant(long expectedPlayer, int expectedGeneration,
+        long currentPlayer, int currentGeneration, double eventTime, double cutoff) =>
+        expectedPlayer != 0 && expectedPlayer == currentPlayer &&
+        expectedGeneration >= 0 && expectedGeneration == currentGeneration &&
+        ValidTime(eventTime) && eventTime > cutoff;
+
+    // Resolve after plugin startup, on the first grant in a rebirth world.
+    // The pending flag covers interrupted returns too. Let LevelNStat read
+    // its own save format. The loaded assembly lives for the game session.
+    private static readonly Lazy<Func<Player, bool>?> PendingReturn = new(ResolvePendingReturn);
+
+    private static Func<Player, bool>? ResolvePendingReturn()
     {
-        if (peer == null
-            || !peer.IsReady()
-            || peer.m_rpc == null
-            || !peer.m_rpc.IsConnected())
+        if (Chainloader.PluginInfos.TryGetValue("blizz.LevelNStat", out var plugin) && plugin.Instance)
         {
-            YouAreNotWorthyPlugin.Log.LogWarning($"Could not route personal key '{canonicalKey}' to the target player.");
-            return;
+            Type? type = plugin.Instance.GetType().Assembly.GetType("LevelNStat.PlayerProgression");
+            MethodInfo? method = type?.GetMethod("IsRebirthPending",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                null, new[] { typeof(Player) }, null);
+            if (method?.ReturnType == typeof(bool))
+                return (Func<Player, bool>)method.CreateDelegate(typeof(Func<Player, bool>));
         }
 
+        YouAreNotWorthyPlugin.Log.LogWarning("Cannot verify LevelNStat's pending return. Automatic personal keys are suspended in the character's rebirth world.");
+        return null;
+    }
+
+    private static void ApplyLocalGrant(long expectedPlayer, int generation, string key, double eventTime)
+    {
+        Player player = Player.m_localPlayer;
+        if (!player || !player.IsOwner() || !PersonalKeySnapshot.TryGetPlayerZdo(player, out ZDO character))
+            return;
+
+        int current = Generation(character);
+        double cutoff = double.NegativeInfinity;
+        if (current > 0 && player.m_customData.TryGetValue("LevelNStat_RebirthWorld", out string world)
+            && world == ZNet.instance.GetWorldUID().ToString(CultureInfo.InvariantCulture))
+        {
+            if (PendingReturn.Value?.Invoke(player) != false
+                || !player.m_customData.TryGetValue("LevelNStat_RebirthTime", out string raw)
+                || !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out cutoff)
+                || !ValidTime(cutoff))
+                return;
+        }
+
+        if (AcceptsGrant(expectedPlayer, generation, player.GetPlayerID(), current, eventTime, cutoff))
+            MutateLocal(key, add: true);
+    }
+
+    internal static void Grant(ZNetPeer? peer, long expectedPlayer, int generation, string key, double eventTime)
+    {
+        // Deferred delivery can run inside native ZDO destruction. Isolate each recipient.
         try
         {
-            peer.m_rpc.Invoke(RpcSetPlayerKeyDirect, canonicalKey);
+            if (peer == null)
+                ApplyLocalGrant(expectedPlayer, generation, key, eventTime);
+            else if (TryGetAuthenticatedPeerCharacter(peer, out ZDO current)
+                && AcceptsGrant(expectedPlayer, generation, current.GetLong(ZDOVars.s_playerID, 0L),
+                    Generation(current), eventTime, double.NegativeInfinity))
+                peer.m_rpc.Invoke(GrantRpc, expectedPlayer, generation, key, eventTime);
         }
         catch (Exception ex)
         {
-            YouAreNotWorthyPlugin.Log.LogWarning(
-                $"Could not route personal key '{canonicalKey}' to peer {peer.m_uid}: {ex.Message}");
+            YouAreNotWorthyPlugin.Log.LogWarning($"Could not deliver personal key '{key}': {ex.Message}");
         }
     }
 
@@ -143,7 +198,7 @@ internal static class PlayerKeys
 
         try
         {
-            rpc.Register<string, Vector3>(RpcDistributePersonalKeyAt, RPC_DistributePersonalKeyAt);
+            rpc.Register<string, Vector3, double>(RpcDistributePersonalKeyAt, RPC_DistributePersonalKeyAt);
             _registeredRpc = rpc;
         }
         catch (Exception ex)
@@ -208,7 +263,7 @@ internal static class PlayerKeys
             return false;
         }
 
-        return TryDistributePersonalKeyAt(canonicalKey, sourcePosition);
+        return TryDistributePersonalKeyAt(canonicalKey, sourcePosition, ZNet.instance.GetTimeSeconds());
     }
 
     internal static bool TryRequestPersonalKeyAt(
@@ -224,7 +279,8 @@ internal static class PlayerKeys
 
         try
         {
-            if (!bossId.IsNone() && BossDamageCredit.TryReportDeath(bossId, canonicalKey, eventPosition))
+            double eventTime = ZNet.instance.GetTimeSeconds();
+            if (!bossId.IsNone() && BossDamageCredit.TryReportDeath(bossId, canonicalKey, eventPosition, eventTime))
                 return true;
 
             if ((Object?)ZNet.instance != null && ZNet.instance.IsServer())
@@ -234,7 +290,7 @@ internal static class PlayerKeys
                     KeyReferenceWriter.ObserveGlobalKey(canonicalKey);
                 }
 
-                return TryDistributePersonalKeyAt(canonicalKey, eventPosition);
+                return TryDistributePersonalKeyAt(canonicalKey, eventPosition, eventTime);
             }
 
             EnsurePlayerRpcRegistered();
@@ -248,7 +304,7 @@ internal static class PlayerKeys
             ZRoutedRpc.instance.InvokeRoutedRPC(
                 RpcDistributePersonalKeyAt,
                 canonicalKey,
-                eventPosition);
+                eventPosition, eventTime);
             return true;
         }
         catch (Exception ex)
@@ -260,7 +316,7 @@ internal static class PlayerKeys
     }
 
     internal static bool TryDistributePersonalKeyAt(string? personalKey, Vector3 eventPosition,
-        Action<ZNetPeer?, long>? outsideRadius = null)
+        double eventTime, Action<ZNetPeer?, long, int>? outsideRadius = null)
     {
         if (!ProgressionIndex.TryRegisterPersonalKey(personalKey, out string canonicalKey))
         {
@@ -273,12 +329,16 @@ internal static class PlayerKeys
             return false;
         }
 
-        if (TryGetLocalServerPlayerPosition(out Vector3 localPosition))
+        if (!ValidTime(eventTime))
+            return false;
+        eventTime = Math.Min(eventTime, net.GetTimeSeconds());
+        if (TryGetLocalServerPlayerPosition(out Vector3 localPosition)
+            && PersonalKeySnapshot.TryGetPlayerZdo(Player.m_localPlayer, out ZDO local))
         {
             if (IsWithinGrantRadius(localPosition, eventPosition))
-                _ = MutateLocal(canonicalKey, add: true);
+                Grant(null, Player.m_localPlayer.GetPlayerID(), Generation(local), canonicalKey, eventTime);
             else
-                outsideRadius?.Invoke(null, Player.m_localPlayer.GetPlayerID());
+                outsideRadius?.Invoke(null, Player.m_localPlayer.GetPlayerID(), Generation(local));
         }
 
         foreach (ZNetPeer peer in net.GetConnectedPeers())
@@ -288,14 +348,16 @@ internal static class PlayerKeys
                 continue;
             }
 
+            long id = character.GetLong(ZDOVars.s_playerID, 0L);
+            int generation = Generation(character);
             Vector3 peerPosition = character.GetPosition();
             if (!IsWithinGrantRadius(peerPosition, eventPosition))
             {
-                outsideRadius?.Invoke(peer, character.GetLong(ZDOVars.s_playerID, 0L));
+                outsideRadius?.Invoke(peer, id, generation);
                 continue;
             }
 
-            GrantToPeer(peer, canonicalKey);
+            Grant(peer, id, generation, canonicalKey, eventTime);
         }
 
         return true;
@@ -310,7 +372,7 @@ internal static class PlayerKeys
 
         try
         {
-            peer.m_rpc.Register<string>(RpcSetPlayerKeyDirect, RPC_SetPlayerKeyDirect);
+            peer.m_rpc.Register<long, int, string, double>(GrantRpc, RPC_SetPlayerKeyDirect);
         }
         catch (Exception ex)
         {
@@ -318,23 +380,17 @@ internal static class PlayerKeys
         }
     }
 
-    private static void RPC_SetPlayerKeyDirect(ZRpc server, string key)
+    private static void RPC_SetPlayerKeyDirect(ZRpc server, long playerId, int generation, string key, double eventTime)
     {
-        ZNetPeer? serverPeer = ZNet.instance?.GetServerPeer();
-        if (serverPeer == null || !ReferenceEquals(serverPeer.m_rpc, server) || !serverPeer.m_server)
-        {
-            YouAreNotWorthyPlugin.Log.LogWarning(
-                $"Ignored personal-key grant for '{key}' from a non-server connection.");
-            return;
-        }
-
-        _ = MutateLocal(key, add: true);
+        if (YouAreNotWorthyPlugin.IsApiReady && DirectPeerChecks.IsServerConnection(server))
+            Grant(null, playerId, generation, key, eventTime);
     }
 
     private static void RPC_DistributePersonalKeyAt(
         long sender,
         string key,
-        Vector3 eventPosition)
+        Vector3 eventPosition,
+        double eventTime)
     {
         ZNet? net = ZNet.instance;
         if ((Object?)net == null || !net.IsServer())
@@ -358,10 +414,10 @@ internal static class PlayerKeys
             return;
         }
 
-        if (!IsFinite(eventPosition))
+        if (!IsFinite(eventPosition) || !ValidTime(eventTime))
         {
             YouAreNotWorthyPlugin.Log.LogWarning(
-                $"Ignored personal-key distribution request for '{canonicalKey}' with a non-finite event position.");
+                $"Ignored personal-key distribution request for '{canonicalKey}' with non-finite event data.");
             return;
         }
 
@@ -373,7 +429,7 @@ internal static class PlayerKeys
             KeyReferenceWriter.ObserveGlobalKey(canonicalKey);
         }
 
-        TryDistributePersonalKeyAt(canonicalKey, eventPosition);
+        TryDistributePersonalKeyAt(canonicalKey, eventPosition, eventTime);
     }
 
     private static bool TryGetSenderPosition(long sender, out Vector3 position)

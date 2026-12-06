@@ -405,6 +405,7 @@ internal static class RestrictionEvaluator
         {
             List<OfferingBowl> itemStandBowls = new();
             List<ItemStand> itemStands = new();
+            List<MonoBehaviour> components = new();
             foreach (GameObject prefab in ValheimNameUtils.EnumerateRegisteredPrefabs(netScene))
             {
                 if ((Object?)prefab == null)
@@ -412,24 +413,36 @@ internal static class RestrictionEvaluator
                     continue;
                 }
 
-                foreach (CookingStation station in prefab.GetComponentsInChildren<CookingStation>(true))
+                // Unity replaces this list on each call. Walk the hierarchy once, including
+                // inactive children, but keep the original registration order across types.
+                prefab.GetComponentsInChildren(true, components);
+                foreach (MonoBehaviour component in components)
                 {
-                    RegisterConversions(state, station);
+                    if (component is CookingStation station)
+                    {
+                        RegisterConversions(state, station);
+                    }
                 }
 
-                foreach (Fermenter fermenter in prefab.GetComponentsInChildren<Fermenter>(true))
+                foreach (MonoBehaviour component in components)
                 {
-                    RegisterConversions(state, fermenter);
+                    if (component is Fermenter fermenter)
+                    {
+                        RegisterConversions(state, fermenter);
+                    }
                 }
 
-                foreach (Smelter smelter in prefab.GetComponentsInChildren<Smelter>(true))
+                foreach (MonoBehaviour component in components)
                 {
-                    RegisterConversions(state, smelter);
+                    if (component is Smelter smelter)
+                    {
+                        RegisterConversions(state, smelter);
+                    }
                 }
 
-                foreach (OfferingBowl bowl in prefab.GetComponentsInChildren<OfferingBowl>(true))
+                foreach (MonoBehaviour component in components)
                 {
-                    if ((Object?)bowl == null)
+                    if (component is not OfferingBowl bowl || (Object?)bowl == null)
                     {
                         continue;
                     }
@@ -445,11 +458,13 @@ internal static class RestrictionEvaluator
                     }
                 }
 
-                itemStands.AddRange(prefab.GetComponentsInChildren<ItemStand>(true));
-
-                foreach (Door door in prefab.GetComponentsInChildren<Door>(true))
+                foreach (MonoBehaviour component in components)
                 {
-                    if ((Object?)door != null && (Object?)door.m_keyItem != null)
+                    if (component is ItemStand stand)
+                    {
+                        itemStands.Add(stand);
+                    }
+                    else if (component is Door door && (Object?)door != null && (Object?)door.m_keyItem != null)
                     {
                         RegisterGuardedInteractionItem(state, door.m_keyItem);
                     }

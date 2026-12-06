@@ -132,7 +132,7 @@ internal static class PersonalKeySnapshot
         return stream.ToArray();
     }
 
-    private static bool TryGetPlayerZdo(Player player, out ZDO zdo)
+    internal static bool TryGetPlayerZdo(Player player, out ZDO zdo)
     {
         zdo = null!;
         ZDOID characterId = player.GetZDOID();

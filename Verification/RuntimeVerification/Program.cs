@@ -183,6 +183,7 @@ internal static class Program
         VerifyConfiguration(plugin);
         VerifyGlobalKeyQueries(plugin);
         VerifyBossDamageCredit(plugin);
+        VerifyRebirthGrants(plugin);
         VerifyCreatureConditionQueries(plugin);
         VerifyItemUseApi(plugin);
         VerifyPatchTargets(plugin);
@@ -308,15 +309,18 @@ internal static class Program
         var a = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
         var b = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
         var reconnected = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
-        var grants = new List<(ZNetPeer, long, string)>();
-        Action<ZNetPeer, long, string> grant = (peer, profile, key) => grants.Add((peer, profile, key));
+        var grants = new List<(ZNetPeer, long, int, string, double)>();
+        Action<ZNetPeer, long, int, string, double> grant = (peer, profile, generation, reward, eventTime) =>
+            grants.Add((peer, profile, generation, reward, eventTime));
         const string key = "defeated_dragon";
         object Fight() => Activator.CreateInstance(fightType, All, null, new object[] { key, "Dragon", 120 }, null);
         object Call(object fight, string method, params object[] args) => fightType.GetMethod(method, All).Invoke(fight, args);
         object first = Fight(), other = Fight();
-        void Hit(object fight, ZNetPeer peer, long profile, double time) => Call(fight, "Hit", peer, profile, time, grant);
-        HashSet<(ZNetPeer, long)> Reward(object fight, double time) =>
-            (HashSet<(ZNetPeer, long)>)Call(fight, "StartReward", key, 200L, time);
+        void Hit(object fight, ZNetPeer peer, long profile, double time, int generation = 0) =>
+            Call(fight, "Hit", peer, profile, generation, time, grant);
+        // World event time and the server's encounter clock have different origins.
+        HashSet<(ZNetPeer, long, int)> Reward(object fight, double time) =>
+            (HashSet<(ZNetPeer, long, int)>)Call(fight, "StartReward", key, 200L, time, time + 1000);
 
         Check("boss damage observer receives damage and the attributed character",
             typeof(Character).GetField("m_onDamaged").FieldType == typeof(Action<float, Character>));
@@ -336,13 +340,13 @@ internal static class Program
             && !(bool)Call(first, "AcceptsDeath", 100L, 200L)
             && (bool)Call(first, "AcceptsDeath", 200L, 200L));
         var outside = Reward(first, 141);
-        outside.UnionWith(new[] { (a, 10L), (b, 20L), (b, 21L), (reconnected, 11L), (a, 12L), (b, 22L) });
+        outside.UnionWith(new[] { (a, 10L, 0), (b, 20L, 0), (b, 21L, 0), (reconnected, 11L, 0), (a, 12L, 0), (b, 22L, 0) });
         Check("boss death notice alone does not grant", grants.Count == 0);
         Check("duplicate death key cannot start another distribution", Reward(first, 141) == null);
         Call(first, "Prune", 143d);
         Call(first, "Confirm", grant);
         Check("exact window boundary, refresh, boss identity, proximity, session and character separation",
-            grants.SequenceEqual(new[] { (a, 10L, key) }));
+            grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d) }));
         Check("late hit is bounded to a verified former owner",
             (bool)Call(first, "AcceptsHit", 100L, 0L, 142d)
             && !(bool)Call(first, "AcceptsHit", 100L, 0L, 146d)
@@ -350,18 +354,49 @@ internal static class Program
         Hit(first, b, 22, 142);
         Hit(first, b, 22, 143);
         Call(first, "Confirm", grant);
-        Check("in-flight hit after destruction is delivered once", grants.SequenceEqual(new[] { (a, 10L, key), (b, 22L, key) }));
+        Check("in-flight hit after destruction is delivered once with the original event time",
+            grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d), (b, 22L, 0, key, 1141d) }));
         Check("finished and abandoned fights expire", (bool)Call(first, "Expired", 147d)
             && !(bool)Call(other, "Expired", 260d) && (bool)Call(other, "Expired", 260.01));
         Hit(other, null, 90, 199);
         var local = Reward(other, 200);
-        local.Add((null, 90));
+        local.Add((null, 90, 0));
         Call(other, "Confirm", grant);
-        Check("connected listen host can receive remote-distance credit", grants.Last() == (null, 90L, key));
+        Check("connected listen host can receive remote-distance credit", grants.Last() == (null, 90L, 0, key, 1200d));
         object despawn = Fight();
         Hit(despawn, a, 10, 201);
         Call(despawn, "Confirm", grant);
         Check("destroying a boss without a confirmed death notice grants nothing", grants.Count == 3);
+
+        grants.Clear();
+        object acrossRebirth = Fight();
+        Hit(acrossRebirth, a, 10, 300, 1);
+        Hit(acrossRebirth, b, 20, 300, 1);
+        Hit(acrossRebirth, b, 20, 301, 2);
+        var eligible = Reward(acrossRebirth, 302);
+        eligible.Add((a, 10, 2));
+        eligible.Add((b, 20, 2));
+        Call(acrossRebirth, "Confirm", grant);
+        Hit(acrossRebirth, a, 10, 303, 1);
+        Check("rebirth requires fresh damage for distant credit and ignores late prior-generation hits",
+            grants.SequenceEqual(new[] { (b, 20L, 2, key, 1302d) }));
+    }
+
+    private static void VerifyRebirthGrants(Assembly plugin)
+    {
+        var accepts = ExactMethod(plugin.GetType("YouAreNotWorthy.PlayerKeys", true), "AcceptsGrant",
+            typeof(long), typeof(int), typeof(long), typeof(int), typeof(double), typeof(double))
+            .CreateDelegate<Func<long, int, long, int, double, double, bool>>();
+        Check("ordinary personal grants work without a rebirth cutoff",
+            accepts(10, 0, 10, 0, 42, double.NegativeInfinity));
+        Check("delayed grants must still match the character and generation",
+            !accepts(10, 2, 11, 2, 43, 42) && !accepts(10, 1, 10, 2, 43, 42));
+        Check("invalid identities and nonfinite event times cannot grant personal keys",
+            !accepts(0, 0, 0, 0, 43, 42) && !accepts(10, -1, 10, -1, 43, 42)
+            && !accepts(10, 2, 10, 2, double.NaN, 42) && !accepts(10, 2, 10, 2, double.PositiveInfinity, 42));
+        Check("only events strictly after rebirth can restore a personal key",
+            !accepts(10, 2, 10, 2, 41, 42) && !accepts(10, 2, 10, 2, 42, 42)
+            && accepts(10, 2, 10, 2, 42.01, 42));
     }
 
     private static void VerifyGlobalKeyQueries(Assembly plugin)

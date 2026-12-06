@@ -16,7 +16,7 @@ namespace YouAreNotWorthy;
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.2";
+    internal const string ModVersion = "1.1.3";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 

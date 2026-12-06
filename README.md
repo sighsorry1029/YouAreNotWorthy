@@ -52,6 +52,7 @@ To remove the key requirement from one tier, list its resources directly under i
 
 ## Compatibility
 
+- **LevelNStat** is optional. After rebirth, deal fresh damage to qualify for distant boss credit. Nearby kills can still unlock keys without a hit. YNW checks the character’s generation and the event time before applying delayed rewards. Update the server and all clients together because the reward messages have changed.
 - **Path of Valheiman** keeps its shared world records for monoliths, dungeons, altars, azurite veins and other world features reviewed in PoV 4.10.1 and 5.0.3. Supported boss keys still track each character’s progress.
 - **InventorySlots** applies YNW’s equipment requirements when equipping through its slots.
 - **BossRules** 1.1.2+ can waive offering costs for supported Queen and Frozen King summons while still checking the character’s item requirements.

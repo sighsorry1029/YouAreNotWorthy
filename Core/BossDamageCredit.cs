@@ -10,9 +10,8 @@ namespace YouAreNotWorthy;
 // connected character, even when a different client takes over the boss AI.
 internal static class BossDamageCredit
 {
-    private const string HitRpc = "YNW_BossDirectHit";
-    private const string DeathRpc = "YNW_BossDefeat";
-    private const string GrantRpc = "YNW_BossCreditGrant";
+    private const string HitRpc = "YNW_BossDirectHitV2";
+    private const string DeathRpc = "YNW_BossDefeatV2";
     private const double NetworkGrace = 5;
     private const double ConfirmationTimeout = 120;
     private static readonly Dictionary<Character, Action<float, Character>> Listeners = new();
@@ -71,12 +70,13 @@ internal static class BossDamageCredit
                     return;
                 ZDOID id = boss.GetZDOID();
                 ZDOID source = player.GetZDOID();
-                if (id.IsNone() || source.IsNone())
+                if (id.IsNone() || source.IsNone() || !PersonalKeySnapshot.TryGetPlayerZdo(player, out ZDO character))
                     return;
+                int generation = PlayerKeys.Generation(character);
                 if (ZNet.instance.IsServer())
-                    ReceiveHit(null, id, source);
+                    ReceiveHit(null, id, source, generation);
                 else
-                    ZNet.instance.GetServerPeer()?.m_rpc.Invoke(HitRpc, id, source);
+                    ZNet.instance.GetServerPeer()?.m_rpc.Invoke(HitRpc, id, source, generation);
             }
             catch (Exception ex)
             {
@@ -105,7 +105,7 @@ internal static class BossDamageCredit
         {
             peer.m_rpc.Unregister(HitRpc);
             peer.m_rpc.Unregister(DeathRpc);
-            peer.m_rpc.Unregister(GrantRpc);
+            peer.m_rpc.Unregister(PlayerKeys.GrantRpc);
         }
     }
 
@@ -125,25 +125,15 @@ internal static class BossDamageCredit
     {
         if (net.IsServer())
         {
-            peer.m_rpc.Register<ZDOID, ZDOID>(HitRpc, (rpc, boss, attacker) =>
+            peer.m_rpc.Register<ZDOID, ZDOID, int>(HitRpc, (rpc, boss, attacker, generation) =>
             {
                 if (Enabled && YouAreNotWorthyPlugin.IsApiReady && IsReporter(peer, rpc))
-                    ReceiveHit(peer, boss, attacker);
+                    ReceiveHit(peer, boss, attacker, generation);
             });
-            peer.m_rpc.Register<ZDOID, string, Vector3>(DeathRpc, (rpc, boss, key, pos) =>
+            peer.m_rpc.Register<ZDOID, string, Vector3, double>(DeathRpc, (rpc, boss, key, pos, time) =>
             {
                 if (YouAreNotWorthyPlugin.IsApiReady && IsReporter(peer, rpc))
-                    ReceiveDeath(peer, boss, key, pos);
-            });
-        }
-        else
-        {
-            peer.m_rpc.Register<long, string>(GrantRpc, (rpc, expectedPlayer, key) =>
-            {
-                Player player = Player.m_localPlayer;
-                if (YouAreNotWorthyPlugin.IsApiReady && DirectPeerChecks.IsServerConnection(rpc)
-                    && player && player.GetPlayerID() == expectedPlayer)
-                    PlayerKeys.MutateLocal(key, add: true);
+                    ReceiveDeath(peer, boss, key, pos, time);
             });
         }
     }
@@ -151,17 +141,17 @@ internal static class BossDamageCredit
     private static bool IsReporter(ZNetPeer peer, ZRpc rpc) =>
         ReferenceEquals(peer.m_rpc, rpc) && PlayerKeys.TryGetAuthenticatedPeerCharacter(peer, out _);
 
-    internal static bool TryReportDeath(ZDOID boss, string key, Vector3 position)
+    internal static bool TryReportDeath(ZDOID boss, string key, Vector3 position, double eventTime)
     {
         ZNet net = ZNet.instance;
         if (!Enabled || !net)
             return false;
         if (net.IsServer())
-            return ReceiveDeath(null, boss, key, position);
+            return ReceiveDeath(null, boss, key, position, eventTime);
         ZNetPeer? server = net.GetServerPeer();
         if (server?.m_rpc == null || !server.m_rpc.IsConnected())
             return false;
-        server.m_rpc.Invoke(DeathRpc, boss, key, position);
+        server.m_rpc.Invoke(DeathRpc, boss, key, position, eventTime);
         return true;
     }
 
@@ -193,7 +183,7 @@ internal static class BossDamageCredit
         FindBoss(zdo.m_uid)?.RememberOwner(old, Now);
     }
 
-    private static void ReceiveHit(ZNetPeer? reporter, ZDOID bossId, ZDOID attacker)
+    private static void ReceiveHit(ZNetPeer? reporter, ZDOID bossId, ZDOID attacker, int generation)
     {
         if (attacker.IsNone() || _world == null)
             return;
@@ -213,14 +203,16 @@ internal static class BossDamageCredit
         }
         else
             return;
-        if (playerId != 0)
-            fight.Hit(peer, playerId, now, Grant);
+        ZDO? current = _world.GetZDO(attacker);
+        if (playerId != 0 && current != null && generation >= 0 && PlayerKeys.Generation(current) == generation)
+            fight.Hit(peer, playerId, generation, now, PlayerKeys.Grant);
     }
 
-    private static bool ReceiveDeath(ZNetPeer? reporter, ZDOID bossId, string key, Vector3 position)
+    private static bool ReceiveDeath(ZNetPeer? reporter, ZDOID bossId, string key, Vector3 position, double eventTime)
     {
-        if (bossId.IsNone() || !PlayerKeys.IsFinite(position))
+        if (bossId.IsNone() || !PlayerKeys.IsFinite(position) || !PlayerKeys.ValidTime(eventTime))
             return false;
+        eventTime = Math.Min(eventTime, ZNet.instance.GetTimeSeconds());
         Fight? fight = Enabled ? FindBoss(bossId) : null;
         ZDO? boss = _world?.GetZDO(bossId);
         long sender = reporter?.m_uid ?? ZDOMan.GetSessionID();
@@ -241,11 +233,11 @@ internal static class BossDamageCredit
         {
             // Exactly the existing authenticated positional request policy.
             // An unverified boss or a live config change never expands its radius.
-            return PlayerKeys.TryDistributePersonalKeyAt(canonical, position);
+            return PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime);
         }
-        var outside = fight.StartReward(canonical, sender, now);
-        return outside == null || PlayerKeys.TryDistributePersonalKeyAt(canonical, position,
-            (peer, id) => outside.Add((peer, id)));
+        var outside = fight.StartReward(canonical, sender, now, eventTime);
+        return outside == null || PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime,
+            (peer, id, generation) => outside.Add((peer, id, generation)));
     }
 
     private static void OnDestroyed(ZDO zdo)
@@ -255,7 +247,7 @@ internal static class BossDamageCredit
         try
         {
             if (fight.HasDeath && !fight.Expired(Now))
-                fight.Confirm(Grant);
+                fight.Confirm(PlayerKeys.Grant);
             else
                 Fights.Remove(zdo.m_uid);
         }
@@ -263,27 +255,6 @@ internal static class BossDamageCredit
         {
             Fights.Remove(zdo.m_uid);
             YouAreNotWorthyPlugin.Log.LogWarning($"Could not finish boss damage credit: {ex.Message}");
-        }
-    }
-
-    private static void Grant(ZNetPeer? peer, long expectedPlayer, string key)
-    {
-        // This runs inside native ZDO destruction. A failed delivery must
-        // neither interrupt that operation nor prevent the next player's grant.
-        try
-        {
-            if (peer == null)
-            {
-                if (Player.m_localPlayer && Player.m_localPlayer.GetPlayerID() == expectedPlayer)
-                    PlayerKeys.MutateLocal(key, add: true);
-            }
-            else if (PlayerKeys.TryGetAuthenticatedPeerCharacter(peer, out ZDO current)
-                     && current.GetLong(ZDOVars.s_playerID, 0L) == expectedPlayer)
-                peer.m_rpc.Invoke(GrantRpc, expectedPlayer, key);
-        }
-        catch (Exception ex)
-        {
-            YouAreNotWorthyPlugin.Log.LogWarning($"Could not deliver boss defeat key '{key}': {ex.Message}");
         }
     }
 
@@ -308,19 +279,20 @@ internal static class BossDamageCredit
                 Fights.Remove(id);
     }
 
-    // All times are measured on the server's monotonic clock. No names, clocks,
-    // requested recipient lists or progression keys supplied by a hitter are trusted.
+    // Only the server's monotonic clock governs credit. World time travels
+    // with the award solely to reject events predating a local rebirth.
     internal sealed class Fight
     {
         private readonly string _nativeKey;
         private readonly string _prefab;
         private readonly int _window;
-        private readonly Dictionary<(ZNetPeer?, long), double> _hits = new();
+        private readonly Dictionary<(ZNetPeer?, long, int), double> _hits = new();
         private readonly Dictionary<long, double> _formerOwners = new();
-        private readonly Dictionary<string, HashSet<(ZNetPeer?, long)>> _outside = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<(ZNetPeer?, long, int)>> _outside = new(StringComparer.OrdinalIgnoreCase);
         private double _lastActivity = Now;
         private long _deathOwner;
         private double _death;
+        private double _eventTime;
         private bool _confirmed;
         internal bool HasDeath => _outside.Count != 0;
 
@@ -369,17 +341,17 @@ internal static class BossDamageCredit
         internal bool AcceptsDeath(long sender, long owner) =>
             !_confirmed && sender != 0 && sender == owner && (!HasDeath || sender == _deathOwner);
 
-        internal void Hit(ZNetPeer? peer, long playerId, double now, Action<ZNetPeer?, long, string> grant)
+        internal void Hit(ZNetPeer? peer, long playerId, int generation, double now, Action<ZNetPeer?, long, int, string, double> grant)
         {
             _lastActivity = now;
             // A report accepted after the death can only be in flight from a
             // previous owner. It cannot extend this encounter's cutoff.
-            _hits[(peer, playerId)] = HasDeath ? _death : now;
+            _hits[(peer, playerId, generation)] = HasDeath ? _death : now;
             if (_confirmed)
-                Deliver(peer, playerId, grant);
+                Deliver(peer, playerId, generation, grant);
         }
 
-        internal HashSet<(ZNetPeer?, long)>? StartReward(string key, long sender, double now)
+        internal HashSet<(ZNetPeer?, long, int)>? StartReward(string key, long sender, double now, double eventTime)
         {
             if (_outside.ContainsKey(key))
                 return null;
@@ -387,25 +359,26 @@ internal static class BossDamageCredit
             {
                 _deathOwner = sender;
                 _death = now;
+                _eventTime = eventTime;
             }
-            var recipients = new HashSet<(ZNetPeer?, long)>();
+            var recipients = new HashSet<(ZNetPeer?, long, int)>();
             _outside.Add(key, recipients);
             return recipients;
         }
 
-        internal void Confirm(Action<ZNetPeer?, long, string> grant)
+        internal void Confirm(Action<ZNetPeer?, long, int, string, double> grant)
         {
             _confirmed = true;
             foreach (var hit in _hits)
                 if (_death - hit.Value <= _window)
-                    Deliver(hit.Key.Item1, hit.Key.Item2, grant);
+                    Deliver(hit.Key.Item1, hit.Key.Item2, hit.Key.Item3, grant);
         }
 
-        private void Deliver(ZNetPeer? peer, long playerId, Action<ZNetPeer?, long, string> grant)
+        private void Deliver(ZNetPeer? peer, long playerId, int generation, Action<ZNetPeer?, long, int, string, double> grant)
         {
             foreach (var reward in _outside)
-                if (reward.Value.Remove((peer, playerId)))
-                    grant(peer, playerId, reward.Key);
+                if (reward.Value.Remove((peer, playerId, generation)))
+                    grant(peer, playerId, generation, reward.Key, _eventTime);
         }
 
         internal bool Expired(double now) => HasDeath

@@ -54,9 +54,13 @@ plugin DLLs first and use the same game installation for both runs.
 - Boss damage credit uses the compiled server ledger with distinct peer objects,
   character profiles and boss encounters. Checks cover the exact time boundary,
   a refreshed hit, ownership handoff, a late hit following removal, nearby
-  recipients, duplicate reports and a replacement connection. The original
-  game's damage callback signature and Harmony targets are also checked.
-  These isolated checks do not open a multiplayer connection.
+  recipients, duplicate reports and a replacement connection. Rebirth cases
+  check that distant credit requires damage in the recipient's generation,
+  delayed credit retains its event time and the personal grant filter rejects
+  stale events and mismatched recipients. The verifier also checks ordinary
+  grants without a rebirth cutoff, the game's damage callback signature and
+  Harmony targets. These isolated checks do not trigger an actual rebirth,
+  load a character save or open a multiplayer connection.
 
 - Personal/shared key classification, embedded default YAML validation/index compilation,
   the same read-only checks for the selected game's local progression.yml when present, and the
@@ -144,6 +148,29 @@ save and public API compatibility; repeated requests and inventory quantity
 conservation, including disconnects and owner changes. The tier cases do not
 test runtime graph discovery, native prefab equality, cache invalidation,
 concurrent changes, or every cyclic graph.
+
+For LevelNStat, use disposable saves on a listen host and a dedicated server.
+Check YNW alone, then both mods in either load order. Have two players damage
+one boss. Rebirth one player, keep that player outside the nearby grant radius
+and kill the boss. Only the other contributor should receive distant credit.
+Repeat with fresh damage after rebirth, then test nearby credit separately.
+Delay a pre-rebirth grant until after the reset and verify that it cannot
+restore a key. Reconnect and check personal unlocks, the other character's
+progress and shared world keys. Repeat across a boss ownership transfer.
+
+During the return flight, test both immediate delivery and delivery delayed
+until landing. Neither should unlock the item. A fresh event after landing
+should unlock it. Repeat after an ordinary death without rebirth to verify
+that the original contribution still counts within the configured window.
+
+The optional integration reads the mirrored LevelNStat_RebirthCount and the
+local character's LevelNStat_RebirthWorld and LevelNStat_RebirthTime. For a
+matching world it resolves PlayerProgression.IsRebirthPending(Player) once
+per process on first use. If the method is unavailable, check the warning
+and verify that only automatic grants for affected characters are withheld.
+Restart after replacing either DLL. Install matching YNW builds on every peer.
+YNW reports carry world time, bounded by server receipt time. Vanilla global
+key requests carry no event time, so that path uses server receipt time.
 
 For PoV 5.0.3, check initial world placement and save/restart on a dedicated
 server, shared coordinate synchronization with two clients, individual altar

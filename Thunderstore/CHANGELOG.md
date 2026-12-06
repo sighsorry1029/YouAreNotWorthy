@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.3
+
+- Support rebirth in the optional LevelNStat mod. YNW checks the recipient, generation and event time so delayed boss rewards cannot restore progress from a previous generation. Automatic grants pause during the return flight.
+- After rebirth, deal fresh damage to qualify for distant boss credit. Nearby players can still earn keys without attacking once the return is complete.
+- Reduce loading work by scanning each prefab hierarchy once when identifying processing stations for item restrictions.
+- Update the host or dedicated server and every client to YNW 1.1.3 together. The personal reward messages have changed even when LevelNStat is absent.
+
 ## 1.1.2
 
 - Ranged fighters can now earn a boss's progression key at any distance if they dealt direct damage to that boss in the last 60 seconds and stayed connected on the same character. Players less than 64 metres from the kill still qualify without attacking.
