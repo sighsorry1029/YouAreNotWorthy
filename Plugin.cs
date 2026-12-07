@@ -16,7 +16,7 @@ namespace YouAreNotWorthy;
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.4";
+    internal const string ModVersion = "1.1.5";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -86,7 +86,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 
             Assembly assembly = Assembly.GetExecutingAssembly();
             _bossDamageCreditSeconds = Config.Bind("Progression", "BossDamageCreditSeconds", 60,
-                new ConfigDescription("Seconds after a player's last direct hit on a boss during which that character can receive its defeat key at any distance. Set to 0 for proximity grants only. Server-synchronized.",
+                new ConfigDescription("Seconds of distant boss defeat credit for direct damage. The server allows one extra second because repeated hits are reported once per second per attacker. Set to 0 for proximity grants only. Server-synchronized.",
                     new AcceptableValueRange<int>(0, int.MaxValue)));
             ConfigSync.AddConfigEntry(_bossDamageCreditSeconds);
             _bossDamageCreditSeconds.SettingChanged += ApplyBossDamageCredit;

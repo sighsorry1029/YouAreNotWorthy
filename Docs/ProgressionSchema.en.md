@@ -26,7 +26,7 @@ The host or dedicated server syncs this setting to clients. Its default in `BepI
 BossDamageCreditSeconds = 60
 ```
 
-A positive value also rewards characters whose last direct damage to that boss was within that many seconds. An archer who hits Moder and takes a portal can still earn the key if Moder dies within the window and the archer stayed connected on the same character. Nearby support players qualify by distance alone. Set the value to `0` to use only the usual 64-metre rule.
+A positive value also rewards characters who recently dealt direct damage to that boss. Each attacker's first hit is reported immediately; repeat hits refresh the report at most once per second. The server allows one extra second from the last report (61 seconds at the default). An archer who hits Moder and takes a portal can still earn the key if Moder dies within the window and the archer stayed connected on the same character. Nearby support players qualify by distance alone. Set the value to `0` to use only the usual 64-metre rule.
 
 Credit follows the individual boss when another player takes over its simulation. A separately spawned boss or phase has its own timer for each attacker. A player's direct weapon hit counts, including the impact of an arrow. Pet attacks and later fire or poison ticks do not refresh the timer. Ordinary creature kills, offerings and other interactions keep their distance rule. Tracking starts fresh on a setting change or world restart.
 

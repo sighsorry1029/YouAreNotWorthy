@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.5
+
+- Reduce boss hit reports in co-op. Each character's first direct hit on a boss is reported immediately; repeated hits from that character are reported at most once per second, even when players take turns attacking. A new character, rebirth or boss ownership change starts fresh.
+- The server allows one extra second for distant boss credit to account for unreported repeat hits (61 seconds from the last report at the default). Setting `BossDamageCreditSeconds = 0` still gives proximity-only rewards.
+- Update the host or dedicated server and all clients together.
+
 ## 1.1.4
 
 - Skip ordinary use and equipment restrictions for 66 specific NPC and test items, including `ShieldIronSquare` and selected `FW_` and `SP_` prefabs. These items also disappear from `items.reference.yml` by default. Other mods can still use the same prefixes.

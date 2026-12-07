@@ -371,6 +371,31 @@ internal static class Program
 
     private static void VerifyBossDamageCredit(Assembly plugin)
     {
+        Type reportsType = plugin.GetType("YouAreNotWorthy.BossDamageCredit+HitReports", true);
+        object reports = Activator.CreateInstance(reportsType, true);
+        var recent = reportsType.GetMethod("Recent", All)
+            .CreateDelegate<Func<ZDOID, int, ushort, double, bool>>(reports);
+        var sent = reportsType.GetMethod("Sent", All)
+            .CreateDelegate<Action<ZDOID, int, ushort, double>>(reports);
+        var archer = new ZDOID(100L, 1u);
+        var fighter = new ZDOID(200L, 1u);
+        int count = 0;
+        for (int i = 0; i < 10; ++i)
+        {
+            ZDOID source = i % 2 == 0 ? archer : fighter;
+            if (!recent(source, 1, 7, i / 10d))
+            {
+                sent(source, 1, 7, i / 10d);
+                ++count;
+            }
+        }
+        Check("ten alternating hits report both attackers once", count == 2);
+        Check("report cooldown is per attacker with an inclusive one-second refresh",
+            !recent(archer, 1, 7, 1d) && recent(fighter, 1, 7, 1d));
+        Check("rebirth, replacement character and boss owner revision bypass the cooldown",
+            !recent(archer, 2, 7, .95) && !recent(new ZDOID(100L, 2u), 1, 7, .95)
+            && !recent(archer, 1, 9, .95));
+
         Type fightType = plugin.GetType("YouAreNotWorthy.BossDamageCredit+Fight", true);
         var a = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
         var b = (ZNetPeer)RuntimeHelpers.GetUninitializedObject(typeof(ZNetPeer));
@@ -393,8 +418,8 @@ internal static class Program
         Check("boss authorizes its own native reward only",
             (bool)Call(first, "AllowsKey", key) && !(bool)Call(first, "AllowsKey", "defeated_queen"));
         Hit(first, a, 10, 1);
-        Hit(first, a, 10, 21);
-        Hit(first, b, 20, 20.99);
+        Hit(first, a, 10, 20);
+        Hit(first, b, 20, 19.99);
         Hit(other, b, 21, 140);
         Hit(first, a, 11, 140);
         Hit(first, null, 90, 140);
@@ -411,7 +436,7 @@ internal static class Program
         Check("duplicate death key cannot start another distribution", Reward(first, 141) == null);
         Call(first, "Prune", 143d);
         Call(first, "Confirm", grant);
-        Check("exact window boundary, refresh, boss identity, proximity, session and character separation",
+        Check("exact window plus report allowance, refresh, boss identity, proximity, session and character separation",
             grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d) }));
         Check("late hit is bounded to a verified former owner",
             (bool)Call(first, "AcceptsHit", 100L, 0L, 142d)
@@ -423,7 +448,7 @@ internal static class Program
         Check("in-flight hit after destruction is delivered once with the original event time",
             grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d), (b, 22L, 0, key, 1141d) }));
         Check("finished and abandoned fights expire", (bool)Call(first, "Expired", 147d)
-            && !(bool)Call(other, "Expired", 260d) && (bool)Call(other, "Expired", 260.01));
+            && !(bool)Call(other, "Expired", 261d) && (bool)Call(other, "Expired", 261.01));
         Hit(other, null, 90, 199);
         var local = Reward(other, 200);
         local.Add((null, 90, 0));

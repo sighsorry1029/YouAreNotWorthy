@@ -12,6 +12,7 @@ internal static class BossDamageCredit
 {
     private const string HitRpc = "YNW_BossDirectHitV2";
     private const string DeathRpc = "YNW_BossDefeatV2";
+    private const double ReportInterval = 1;
     private const double NetworkGrace = 5;
     private const double ConfirmationTimeout = 120;
     private static readonly Dictionary<Character, Action<float, Character>> Listeners = new();
@@ -62,21 +63,38 @@ internal static class BossDamageCredit
     {
         if (!Enabled || !boss || !boss.IsBoss() || Listeners.ContainsKey(boss))
             return;
+        // This listener (and its history) lives only as long as this loaded boss.
+        HitReports? reports = null;
         void OnDamage(float amount, Character attacker)
         {
             try
             {
                 if (!(amount > 0) || !(attacker is Player player) || !boss.IsOwner() || !ZNet.instance)
                     return;
-                ZDOID id = boss.GetZDOID();
-                ZDOID source = player.GetZDOID();
-                if (id.IsNone() || source.IsNone() || !PersonalKeySnapshot.TryGetPlayerZdo(player, out ZDO character))
+                if (!PersonalKeySnapshot.TryGetPlayerZdo(player, out ZDO character))
                     return;
+                ZDO? victim = ZDOMan.instance.GetZDO(boss.GetZDOID());
+                if (victim == null)
+                    return;
+                ZDOID source = character.m_uid;
                 int generation = PlayerKeys.Generation(character);
+                ushort ownerRevision = victim.OwnerRevision;
+                double now = Now;
+                if (reports != null && reports.Recent(source, generation, ownerRevision, now))
+                    return;
                 if (ZNet.instance.IsServer())
-                    ReceiveHit(null, id, source, generation);
+                {
+                    if (!ReceiveHit(null, victim.m_uid, source, generation))
+                        return;
+                }
                 else
-                    ZNet.instance.GetServerPeer()?.m_rpc.Invoke(HitRpc, id, source, generation);
+                {
+                    ZRpc? rpc = ZNet.instance.GetServerPeer()?.m_rpc;
+                    if (rpc == null || !rpc.IsConnected())
+                        return;
+                    rpc.Invoke(HitRpc, victim.m_uid, source, generation);
+                }
+                (reports ??= new()).Sent(source, generation, ownerRevision, now);
             }
             catch (Exception ex)
             {
@@ -85,6 +103,19 @@ internal static class BossDamageCredit
         }
         Listeners.Add(boss, OnDamage);
         boss.m_onDamaged += OnDamage;
+    }
+
+    // One stamp per attacking character, not one timer or pending RPC per hit.
+    private sealed class HitReports
+    {
+        private readonly Dictionary<ZDOID, (int Generation, ushort OwnerRevision, double Time)> _sent = new();
+
+        internal bool Recent(ZDOID source, int generation, ushort ownerRevision, double now) =>
+            _sent.TryGetValue(source, out var last) && last.Generation == generation
+            && last.OwnerRevision == ownerRevision && now - last.Time < ReportInterval;
+
+        internal void Sent(ZDOID source, int generation, ushort ownerRevision, double now) =>
+            _sent[source] = (generation, ownerRevision, now);
     }
 
     internal static void Unwatch(Character character)
@@ -183,15 +214,15 @@ internal static class BossDamageCredit
         FindBoss(zdo.m_uid)?.RememberOwner(old, Now);
     }
 
-    private static void ReceiveHit(ZNetPeer? reporter, ZDOID bossId, ZDOID attacker, int generation)
+    private static bool ReceiveHit(ZNetPeer? reporter, ZDOID bossId, ZDOID attacker, int generation)
     {
         if (attacker.IsNone() || _world == null)
-            return;
+            return false;
         Fight? fight = FindBoss(bossId);
         long sender = reporter?.m_uid ?? ZDOMan.GetSessionID();
         double now = Now;
         if (fight == null || !fight.AcceptsHit(sender, _world.GetZDO(bossId)?.GetOwner() ?? 0, now))
-            return;
+            return false;
         ZNetPeer? peer = ZNet.instance.GetPeer(attacker.UserID);
         long playerId;
         if (peer != null && peer.m_characterID == attacker && PlayerKeys.TryGetAuthenticatedPeerCharacter(peer, out ZDO zdo))
@@ -202,10 +233,12 @@ internal static class BossDamageCredit
             playerId = Player.m_localPlayer.GetPlayerID();
         }
         else
-            return;
+            return false;
         ZDO? current = _world.GetZDO(attacker);
-        if (playerId != 0 && current != null && generation >= 0 && PlayerKeys.Generation(current) == generation)
-            fight.Hit(peer, playerId, generation, now, PlayerKeys.Grant);
+        if (playerId == 0 || current == null || generation < 0 || PlayerKeys.Generation(current) != generation)
+            return false;
+        fight.Hit(peer, playerId, generation, now, PlayerKeys.Grant);
+        return true;
     }
 
     private static bool ReceiveDeath(ZNetPeer? reporter, ZDOID bossId, string key, Vector3 position, double eventTime)
@@ -285,7 +318,7 @@ internal static class BossDamageCredit
     {
         private readonly string _nativeKey;
         private readonly string _prefab;
-        private readonly int _window;
+        private readonly double _window;
         private readonly Dictionary<(ZNetPeer?, long, int), double> _hits = new();
         private readonly Dictionary<long, double> _formerOwners = new();
         private readonly Dictionary<string, HashSet<(ZNetPeer?, long, int)>> _outside = new(StringComparer.OrdinalIgnoreCase);
@@ -300,7 +333,8 @@ internal static class BossDamageCredit
         {
             _nativeKey = nativeKey;
             _prefab = prefab;
-            _window = window;
+            // The last actual hit may be just under one report interval newer.
+            _window = window + ReportInterval;
         }
 
         internal bool HasReward(string key) => _outside.ContainsKey(key);
