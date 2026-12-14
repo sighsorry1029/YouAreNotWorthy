@@ -13,10 +13,11 @@ namespace YouAreNotWorthy;
 
 [BepInPlugin(ModGUID, ModName, ModVersion)]
 [BepInDependency(ItemRestriction.InventorySlotsGuid, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(PoVCompatibility.Guid, BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.5";
+    internal const string ModVersion = "1.1.6";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -107,8 +108,16 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         }
     }
 
+    // After all BepInEx Awake handlers, including PoV's per-class Harmony registration.
+    private void Start()
+    {
+        if (IsApiReady)
+            PoVCompatibility.Refresh();
+    }
+
     private void Update()
     {
+        PoVCompatibility.FinishPendingStop();
         bool isSourceOfTruth = ConfigSync.IsSourceOfTruth;
         KeyReferenceWriter.TryUpdate(isSourceOfTruth);
         ItemReferenceWriter.TryUpdate(isSourceOfTruth);
@@ -134,6 +143,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         _runtimeCleanedUp = true;
         IsApiReady = false;
 
+        TryCleanup(PoVCompatibility.Shutdown, "Path of Valheiman integration");
         if (_bossDamageCreditSeconds != null)
             _bossDamageCreditSeconds.SettingChanged -= ApplyBossDamageCredit;
         TryCleanup(BossDamageCredit.Shutdown, "boss damage tracking");

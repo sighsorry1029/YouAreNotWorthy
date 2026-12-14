@@ -126,6 +126,10 @@
         <Compile Include="Core\PersonalKeySnapshot.cs"/>
         <Compile Include="Core\PlayerKeyCommands.cs"/>
         <Compile Include="Core\PlayerKeys.cs"/>
+        <Compile Include="Core\PoVCompatibility.cs"/>
+        <Compile Include="Core\PoVWorld.cs"/>
+        <Compile Include="Core\PoVShops.cs"/>
+        <Compile Include="Core\PoVShopDisplay.cs"/>
         <Compile Include="Core\PrefabOwnerResolver.cs"/>
         <Compile Include="Core\ProgressionIndex.cs"/>
         <Compile Include="Core\RequirementTranslations.cs"/>

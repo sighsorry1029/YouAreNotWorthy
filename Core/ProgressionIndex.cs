@@ -41,6 +41,7 @@ internal static class ProgressionIndex
         "pov_monolith_start_clearance_3",
         "pov_warden_altars_done_2",
         "pov_vcombat",
+        "pov_mirror_first_totem",
         "pt_path_altar",
         "pt_path_altar_moved1"
     };
@@ -180,7 +181,7 @@ internal static class ProgressionIndex
         }
 
         string normalizedKey = ValheimNameUtils.NormalizeKey(booleanKey);
-        if (SharedBooleanKeys.Contains(normalizedKey))
+        if (SharedBooleanKeys.Contains(normalizedKey) || PoVWorld.IsMarker(normalizedKey))
         {
             return true;
         }
@@ -207,7 +208,7 @@ internal static class ProgressionIndex
             || normalizedKey.StartsWith("pov_blight_week_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_salvage_", StringComparison.Ordinal)
             || normalizedKey.StartsWith("pov_sunk_", StringComparison.Ordinal)
-            // PoV's first-drop multiplier is consumed per world, not per character.
+            // Legacy world records. Recent PoV versions read the character key directly.
             || normalizedKey.StartsWith("pt_loot_first_", StringComparison.Ordinal))
         {
             return true;
@@ -238,7 +239,13 @@ internal static class ProgressionIndex
         }
 
         string baseKey = ZoneSystem.GetKeyValue(rawKey.ToLowerInvariant(), out string requiredValue, out _);
-        if (!ZoneSystem.instance.m_globalKeysValues.TryGetValue(baseKey, out string currentValue))
+        // The mirror marker lives in PoV's WorldKeys. Only its two-argument fallback
+        // can see the value. Other shared queries must not read PoV character records.
+        string currentValue;
+        bool present = baseKey == "pov_mirror_first_totem" && PoVCompatibility.Active
+            ? ZoneSystem.instance.GetGlobalKey(baseKey, out currentValue)
+            : ZoneSystem.instance.m_globalKeysValues.TryGetValue(baseKey, out currentValue);
+        if (!present)
         {
             return false;
         }

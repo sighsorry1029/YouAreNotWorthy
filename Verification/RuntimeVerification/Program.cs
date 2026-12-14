@@ -568,7 +568,8 @@ internal static class Program
             }
 
             foreach (string key in new[] { null, "", " ", " PassiveMobs ", "ResourceRate 2",
-                         "season_winter", "pov_power_at_done_1", "pov_mono_cooldown_123 456" })
+                         "season_winter", "pov_power_at_done_1", "pov_mono_cooldown_123 456",
+                         "pov_mirror_first_totem", "ynw_pov_defeated_fader" })
             {
                 foreach (bool initial in new[] { false, true })
                 {
@@ -802,6 +803,7 @@ internal static class Program
             "pov_mono_siege_-120_300 1234567.5",
             "pov_salvage_-120_300", "pov_sunk_-120_300",
             "pov_vcombat", "pov_vcombat 1",
+            "pov_mirror_first_totem", "  POV_MIRROR_FIRST_TOTEM  ", "ynw_pov_defeated_gdking",
             "pt_path_altar", "pt_path_altar_moved1", "pt_loot_first_eikthyr-jewel",
             "  POV_WARDEN_ALTARS_DONE_2  ", "  PT_LOOT_FIRST_RUNGARD-HEART  ",
             // These already work via valued writes and out-string/list reads;
@@ -830,7 +832,8 @@ internal static class Program
             "pov_mono_sieges_1", "pov_salvagequest", "pov_sunken_1", "pov_vcombat_extra",
             "pt_path_altar_other", "pt_path_altar_moved10", "pt_loot_firstborn",
             "pt.mono.100_200", "pt.guard.100_200", "pt_power_altars", "pt_warden_altars",
-            "defeated_eikthyr", "defeated_frozenking_p3"
+            "defeated_eikthyr", "defeated_frozenking_p3", "defeated_gdking", "defeated_fader",
+            "pov_mirror_first_totem2", "ynw_pov_custom"
         })
         {
             Check("PoV exemption stays scoped: " + key, !(bool)shared.Invoke(null, new object[] { key })
@@ -843,6 +846,7 @@ internal static class Program
         object rule = Activator.CreateInstance(ruleType, nonPublic: true);
         ((IList)config.GetType().GetProperty("DefeatKeys", All).GetValue(config)).Add(rule);
         foreach (string key in new[] { "pov_monolith_reset_1", "pov_warden_altars_done_2",
+            "pov_mirror_first_totem", "ynw_pov_defeated_fader",
             "pov_mono_siege_-120_300", "pt_path_altar", "pt_loot_first_eikthyr-jewel" })
         {
             ruleType.GetProperty("Key", All).SetValue(rule, key);

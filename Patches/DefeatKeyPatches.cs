@@ -108,7 +108,7 @@ internal static class DefeatKeyPatches
             PrefabName = ValheimNameUtils.GetPrefabName(((Component)victim).gameObject);
             DefeatKey = victim.m_defeatSetGlobalKey;
             RootNetworkView = ((Component)victim).GetComponent<ZNetView>();
-            BossId = BossDamageCredit.Enabled && victim.IsBoss() ? victim.GetZDOID() : ZDOID.None;
+            BossId = BossDamageCredit.TrackDeaths && victim.IsBoss() ? victim.GetZDOID() : ZDOID.None;
         }
     }
 

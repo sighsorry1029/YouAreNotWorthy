@@ -22,6 +22,7 @@ internal static class BossDamageCredit
 
     private static int _windowSeconds;
     internal static bool Enabled => _windowSeconds > 0;
+    internal static bool TrackDeaths => Enabled || PoVCompatibility.Active;
     private static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 
     internal static void SetWindow(int seconds)
@@ -30,19 +31,21 @@ internal static class BossDamageCredit
             return;
         _windowSeconds = seconds;
         ResetWorld();
-        if (Enabled)
+        if (TrackDeaths)
             StartWorld();
     }
 
     internal static void StartWorld()
     {
-        if (!Enabled || !ZNetScene.instance || !ZNet.instance)
+        if (!TrackDeaths || !ZNetScene.instance || !ZNet.instance)
             return;
         if (ZNet.instance.IsServer() && _world == null && ZDOMan.instance != null)
         {
             _world = ZDOMan.instance;
             _world.m_onZDODestroyed += OnDestroyed;
         }
+        if (!Enabled)
+            return;
         foreach (Character character in Character.GetAllCharacters())
             Watch(character);
     }
@@ -129,7 +132,8 @@ internal static class BossDamageCredit
 
     internal static void Shutdown()
     {
-        SetWindow(0);
+        _windowSeconds = 0;
+        ResetWorld();
         if (!ZNet.instance)
             return;
         foreach (ZNetPeer peer in ZNet.instance.GetConnectedPeers())
@@ -175,7 +179,7 @@ internal static class BossDamageCredit
     internal static bool TryReportDeath(ZDOID boss, string key, Vector3 position, double eventTime)
     {
         ZNet net = ZNet.instance;
-        if (!Enabled || !net)
+        if (!TrackDeaths || !net)
             return false;
         if (net.IsServer())
             return ReceiveDeath(null, boss, key, position, eventTime);
@@ -246,7 +250,7 @@ internal static class BossDamageCredit
         if (bossId.IsNone() || !PlayerKeys.IsFinite(position) || !PlayerKeys.ValidTime(eventTime))
             return false;
         eventTime = Math.Min(eventTime, ZNet.instance.GetTimeSeconds());
-        Fight? fight = Enabled ? FindBoss(bossId) : null;
+        Fight? fight = TrackDeaths ? FindBoss(bossId) : null;
         ZDO? boss = _world?.GetZDO(bossId);
         long sender = reporter?.m_uid ?? ZDOMan.GetSessionID();
         double now = Now;
@@ -270,7 +274,7 @@ internal static class BossDamageCredit
         }
         var outside = fight.StartReward(canonical, sender, now, eventTime);
         return outside == null || PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime,
-            (peer, id, generation) => outside.Add((peer, id, generation)));
+            Enabled ? (peer, id, generation) => outside.Add((peer, id, generation)) : null);
     }
 
     private static void OnDestroyed(ZDO zdo)
@@ -280,7 +284,10 @@ internal static class BossDamageCredit
         try
         {
             if (fight.HasDeath && !fight.Expired(Now))
+            {
                 fight.Confirm(PlayerKeys.Grant);
+                PoVWorld.Record(fight.ConfirmedBossKey);
+            }
             else
                 Fights.Remove(zdo.m_uid);
         }
@@ -328,6 +335,9 @@ internal static class BossDamageCredit
         private double _eventTime;
         private bool _confirmed;
         internal bool HasDeath => _outside.Count != 0;
+        // Configured bonus keys and unconfirmed owner reports never advance the world.
+        internal string? ConfirmedBossKey => _confirmed && !string.IsNullOrEmpty(_nativeKey)
+            && HasReward(_nativeKey) ? _nativeKey : null;
 
         internal Fight(string nativeKey, string prefab, int window)
         {
@@ -462,7 +472,11 @@ internal static class BossDamageCreditPatches
     }
 
     [HarmonyPostfix, HarmonyPatch(typeof(ZNetScene), "Awake")]
-    private static void StartScene() => BossDamageCredit.StartWorld();
+    private static void StartScene()
+    {
+        PoVCompatibility.Refresh();
+        BossDamageCredit.StartWorld();
+    }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ZNetScene), "Shutdown")]
     private static void StopScene() => BossDamageCredit.ResetWorld();

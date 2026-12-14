@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.6
+
+- Add optional compatibility with Path of Valheiman (PoV), tested with 7.5.7. YNW decides who earns a personal boss key. PoV can still share its own achievements, points and Halls locations with other players.
+- Use the world's boss kills for Blight progression, biome difficulty, boss stars and spawn conditions in mirrors and Blight zones. The guaranteed first mirror totem now applies once per world.
+- Hallvard and Sigrid use world progress when restocking. Each buyer needs their own boss key for a locked boss room. The server checks eligibility before reserving the item. Existing stock stays until the next refresh.
+- Existing personal keys are preserved. If an older world has no record of a boss kill, defeat that boss again to unlock its world progression.
+- Update the host or dedicated server and all clients to YNW 1.1.6 together.
+
 ## 1.1.5
 
 - Reduce boss hit reports in co-op. Each character's first direct hit on a boss is reported immediately; repeated hits from that character are reported at most once per second, even when players take turns attacking. A new character, rebirth or boss ownership change starts fresh.
