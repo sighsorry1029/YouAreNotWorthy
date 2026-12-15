@@ -14,10 +14,11 @@ namespace YouAreNotWorthy;
 [BepInPlugin(ModGUID, ModName, ModVersion)]
 [BepInDependency(ItemRestriction.InventorySlotsGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PoVCompatibility.Guid, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(CoahCompatibility.Guid, BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.6";
+    internal const string ModVersion = "1.1.7";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -112,12 +113,16 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
     private void Start()
     {
         if (IsApiReady)
+        {
             PoVCompatibility.Refresh();
+            CoahCompatibility.Refresh();
+        }
     }
 
     private void Update()
     {
         PoVCompatibility.FinishPendingStop();
+        CoahCompatibility.FinishPendingStop();
         bool isSourceOfTruth = ConfigSync.IsSourceOfTruth;
         KeyReferenceWriter.TryUpdate(isSourceOfTruth);
         ItemReferenceWriter.TryUpdate(isSourceOfTruth);
@@ -144,6 +149,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         IsApiReady = false;
 
         TryCleanup(PoVCompatibility.Shutdown, "Path of Valheiman integration");
+        TryCleanup(CoahCompatibility.Shutdown, "Children of the Ancient Heart integration");
         if (_bossDamageCreditSeconds != null)
             _bossDamageCreditSeconds.SettingChanged -= ApplyBossDamageCredit;
         TryCleanup(BossDamageCredit.Shutdown, "boss damage tracking");

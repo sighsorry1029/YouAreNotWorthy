@@ -19,8 +19,8 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 5)
-                throw new ArgumentException("Expected case, Managed directory, BepInEx directory, YNW DLL and PoV DLL.");
+            if (args.Length != 5 && args.Length != 6)
+                throw new ArgumentException("Expected case, Managed directory, BepInEx directory, YNW DLL, PoV DLL and optional COAH DLL.");
             string managed = Path.GetFullPath(args[1]);
             if (Type.GetType("Mono.Runtime") == null)
                 return ValheimMono.Run(managed, args);
@@ -32,7 +32,7 @@ internal static class Program
                 string path = Path.Combine(managed, file);
                 Check(Assembly.LoadFrom(path).Location.Equals(path, StringComparison.OrdinalIgnoreCase), file);
             }
-            Run(args[0], Path.GetFullPath(args[3]), Path.GetFullPath(args[4]));
+            Run(args[0], Path.GetFullPath(args[3]), Path.GetFullPath(args[4]), args.Length == 6 ? Path.GetFullPath(args[5]) : null);
             Console.WriteLine("[PASS] " + args[0]);
             return 0;
         }
@@ -60,11 +60,12 @@ internal static class Program
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Run(string scenario, string pluginPath, string povPath)
+    private static void Run(string scenario, string pluginPath, string povPath, string coahPath)
     {
         Check(typeof(Harmony).Assembly.Location.Equals(Path.Combine(dependencies[1], "0Harmony.dll"),
             StringComparison.OrdinalIgnoreCase), "Unexpected Harmony DLL.");
         Assembly pov = scenario == "pov-first" ? Assembly.LoadFrom(povPath) : null;
+        Assembly coah = scenario == "coah-first" ? Assembly.LoadFrom(coahPath) : null;
         var plugin = Assembly.LoadFrom(pluginPath);
         var compat = plugin.GetType("YouAreNotWorthy.PoVCompatibility", true);
         var credit = plugin.GetType("YouAreNotWorthy.BossDamageCredit", true);
@@ -80,21 +81,36 @@ internal static class Program
         void PatchYNW()
         {
             foreach (string name in new[] { "Character_OnDeath_DefeatKey_Patch", "DefeatKeyPatches",
-                "ZoneSystem_GetGlobalKey_Patches", "ZoneSystem_RPC_SetGlobalKey_Patch", "ZoneSystem_RemovePoVMarker" })
+                "ZoneSystem_GetGlobalKey_Patches", "ZoneSystem_RPC_SetGlobalKey_Patch", "ZoneSystem_RemoveBossMarker" })
                 ynw.PatchAll(plugin.GetType("YouAreNotWorthy." + name, true));
         }
 
+        var arena = plugin.GetType("YouAreNotWorthy.CoahCompatibility", true);
+        if (scenario == "coah-first")
+            Reject(() => Call(arena, "TryActivate", coah), "YouAreNotWorthy.DefeatKeyPatches");
         if (scenario != "pov-first") PatchYNW();
         Check(!(bool)Call(credit, "get_Enabled") && !(bool)Call(credit, "get_TrackDeaths"),
             "Death tracking active before installation with a zero damage window.");
         if (scenario == "ynw-only")
         {
             Call(compat, "TryActivate", new object[] { null });
+            Call(arena, "TryActivate", new object[] { null });
+            Check(!(bool)Call(arena, "get_Active"), "Activated without COAH.");
             Check(!own.GetPatchedMethods().Any() && !(bool)Call(compat, "get_Active"), "Activated without PoV.");
             VerifyKeys(plugin);
             return;
         }
 
+        if (coahPath != null)
+        {
+            coah ??= LoadCoah(scenario, coahPath);
+            if (scenario != "coah-pov")
+            {
+                VerifyCoah(scenario, coah, arena, credit);
+                return;
+            }
+            pov = Assembly.LoadFrom(povPath);
+        }
         pov ??= LoadPoV(scenario, povPath);
         foreach (string name in new[] { "ProgressAwards+BossDeath", "WorldKeys+Divert", "WorldKeys+ReadFallback", "WorldKeys+Save" })
             other.PatchAll(pov.GetType("PassiveTree." + name, true));
@@ -122,6 +138,15 @@ internal static class Program
             "World tracking must work without enabling distant rewards.");
         VerifyHooks(own);
         VerifyScope(compat, plugin);
+        if (scenario == "coah-pov")
+        {
+            Call(arena, "TryActivate", coah);
+            Call(compat, "Shutdown");
+            Check((bool)Call(arena, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths"), "PoV shutdown broke COAH.");
+            Call(compat, "TryActivate", pov);
+            Call(arena, "Shutdown");
+            Check((bool)Call(compat, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths"), "COAH shutdown broke PoV.");
+        }
         if (scenario == "partial")
         {
             MethodBase target = own.GetPatchedMethods().Single(m => m.Name == "Serve");
@@ -198,22 +223,105 @@ internal static class Program
                 "OnAsk" or "Serve" => Calls("Available") == 1,
                 "Draw" => Calls("PriceText") == 1,
                 "CurrencyHere" or "Obtainable" => Calls("StockKey") == 1 && Calls("GetGlobalKey") == 0,
-                _ => il.Count(i => i.operand is MethodInfo m && m.DeclaringType?.Name == "PoVWorld" &&
-                    m.Name == "Has") == 1 && Calls("GetGlobalKey") == 0
+                _ => il.Count(i => i.operand is MethodInfo m && m.DeclaringType?.Name == "PoVCompatibility" &&
+                    m.Name == "ReadWorldKey") == 1 && Calls("GetGlobalKey") == 0
             };
             Check(valid, "Unexpected transpilation in " + target);
         }
         Console.WriteLine("[OK] 18 targets, 20 patches, transformed calls verified");
     }
 
+    private static Assembly LoadCoah(string scenario, string path)
+    {
+        if (scenario != "coah-rebuild" && scenario != "coah-changed" && scenario != "coah-gate") return Assembly.LoadFrom(path);
+        using var module = ModuleDefinition.ReadModule(path);
+        // The isolated verifier only inspects methods. Skip the embedded Unity assets.
+        module.Resources.Clear();
+        if (scenario == "coah-rebuild")
+        {
+            module.Assembly.Name.Version = new Version(42, 0, 0, 0);
+            module.Mvid = Guid.NewGuid();
+        }
+        else if (scenario == "coah-gate")
+        {
+            var clock = module.GetType("ChildrenOfTheAncientHeart.CoahKeyClock");
+            var gate = clock.Methods.Single(m => m.Name == "Gate");
+            gate.Body.Instructions.Single(i => i.Operand is FieldReference f && f.Name == "nextKeyBoss").Operand =
+                clock.Fields.Single(f => f.Name == "firstKeyBoss");
+        }
+        else
+        {
+            var renew = module.GetType("ChildrenOfTheAncientHeart.CoahArena").Methods.Single(m => m.Name == "Renew");
+            renew.Body.Instructions.Single(i => Equals(i.Operand, "defeated_coah_astronikus")).Operand = "different_key";
+        }
+        using var output = new MemoryStream();
+        module.Write(output);
+        return Assembly.Load(output.ToArray());
+    }
+
+    private static void VerifyCoah(string scenario, Assembly coah, Type compat, Type credit)
+    {
+        string[] before = PatchSet();
+        var own = new Harmony("sighsorry.YouAreNotWorthy.COAH");
+        if (scenario == "coah-gate")
+        {
+            Reject(() => Call(compat, "TryActivate", coah), "COAH arena or treasure progression routing changed");
+        }
+        else if (scenario == "coah-changed")
+        {
+            Reject(() => Call(compat, "TryActivate", coah), "Unexpected COAH boss key call");
+        }
+        else
+        {
+            Call(compat, "TryActivate", coah);
+            Call(compat, "TryActivate", coah);
+            Check((bool)Call(compat, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths") &&
+                !(bool)Call(credit, "get_Enabled"), "COAH requires world tracking even without distant rewards.");
+            var targets = own.GetPatchedMethods().ToArray();
+            Check(targets.Length == 4, "Wrong number of COAH targets.");
+            foreach (string name in new[] { "get_Defeated", "Open", "Renew", "Command" })
+            {
+                var il = PatchProcessor.GetCurrentInstructions(targets.Single(t => t.Name == name));
+                string replacement = name == "Renew" || name == "Command" ? "ResetArena" : "ReadWorldKey";
+                Check(il.Count(i => i.operand is MethodInfo m && m.DeclaringType == compat && m.Name == replacement) == 1
+                    && !il.Any(i => i.operand is MethodInfo m && (m.Name == "GetGlobalKey" || m.Name == "RemoveGlobalKey")),
+                    "Unexpected COAH transpilation in " + name);
+            }
+            var contract = coah.GetType("ChildrenOfTheAncientHeart.CwanyContracts", true);
+            Check(PatchProcessor.GetCurrentInstructions(AccessTools.DeclaredMethod(contract, "Defeated"))
+                .Any(i => i.operand is MethodInfo m && m.Name == "GetGlobalKey"), "Personal contract query lost.");
+            Type zone = Assembly.Load("assembly_valheim").GetType("ZoneSystem", true);
+            object instance = FormatterServices.GetUninitializedObject(zone);
+            var keys = new Dictionary<string, string>();
+            AccessTools.DeclaredField(zone, "m_globalKeysValues").SetValue(instance, keys);
+            bool Read(string key) => (bool)Call(compat, "ReadWorldKey", instance, key);
+            const string boss = "defeated_coah_astronikus";
+            Check(!Read(boss), "New arena already defeated.");
+            keys[boss] = "";
+            Check(Read(boss), "Existing world defeat missing.");
+            keys.Clear();
+            keys["ynw_pov_" + boss] = "";
+            keys["ynw_pov_custom"] = "";
+            Check(Read(boss.ToUpperInvariant()) && !Read("custom"), "Wrong scope for a COAH key.");
+            if (scenario == "coah-partial")
+            {
+                own.Unpatch(targets.Single(m => m.Name == "Renew"), HarmonyPatchType.Transpiler, own.Id);
+                Check(!Read(boss) && !(bool)Call(compat, "get_Active"), "Partial COAH integration stayed active.");
+            }
+            Call(compat, "Shutdown");
+        }
+        Check(!(bool)Call(credit, "get_TrackDeaths") && !(bool)Call(compat, "get_Active") &&
+            before.SequenceEqual(PatchSet()), "Failed to restore pre-COAH state.");
+    }
+
     private static void VerifyKeys(Assembly plugin)
     {
-        Type world = plugin.GetType("YouAreNotWorthy.PoVWorld", true);
+        Type world = plugin.GetType("YouAreNotWorthy.WorldBossKeys", true);
         Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
         var shared = AccessTools.DeclaredMethod(index, "IsSharedWorldKey", new[] { typeof(string) });
         bool Shared(string key) => (bool)shared.Invoke(null, new object[] { key });
         Check(Shared("pov_mirror_first_totem") && !Shared("pov_mirror_first_totem2"), "Mirror exception too broad.");
-        foreach (string key in new[] { "defeated_gdking", "defeated_fader" })
+        foreach (string key in new[] { "defeated_gdking", "defeated_fader", "defeated_coah_astronikus" })
         {
             string marker = (string)Call(world, "Marker", key.ToUpperInvariant());
             Check(marker == "ynw_pov_" + key && (bool)Call(world, "IsMarker", marker)
@@ -229,6 +337,17 @@ internal static class Program
             Check(Confirmed() == null, "Unconfirmed death credited.");
             fight.GetMethod("Confirm", flags).Invoke(example, new object[] { null });
             Check(Confirmed() == (key == "defeated_fader" ? key : null), "Wrong key credited after confirmation.");
+        }
+        const string boss = "defeated_coah_astronikus";
+        foreach (string reset in new[] { boss, "defeated_fader" })
+        {
+            var pending = Activator.CreateInstance(fight, flags, null, new object[] { boss, "COAH_Astronikus", 0 }, null);
+            fight.GetMethod("StartReward", flags).Invoke(pending, new object[] { boss, 1L, 1d, 1d });
+            fight.GetMethod("CancelWorldDefeat", flags).Invoke(pending, new object[] { reset });
+            fight.GetMethod("Confirm", flags).Invoke(pending, new object[] { null });
+            Check((string)fight.GetProperty("ConfirmedBossKey", flags).GetValue(pending) == (reset == boss ? null : boss)
+                && (bool)fight.GetMethod("HasReward", flags).Invoke(pending, new object[] { boss }),
+                "Reset incorrectly affected delayed world credit or personal reward tracking.");
         }
     }
 
@@ -249,7 +368,7 @@ internal static class Program
         Call(compat, "EndStock", 0);
         Check(!Read(), "Stock scope leaked.");
         keys.Clear();
-        var world = plugin.GetType("YouAreNotWorthy.PoVWorld", true);
+        var world = plugin.GetType("YouAreNotWorthy.WorldBossKeys", true);
         Check(!(bool)Call(world, "Has", instance, "defeated_fader"), "Blank world treated as complete.");
         keys["defeated_fader"] = "";
         Check((bool)Call(world, "Has", instance, "defeated_fader"), "Existing world progress lost.");

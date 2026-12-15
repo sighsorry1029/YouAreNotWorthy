@@ -127,7 +127,8 @@
         <Compile Include="Core\PlayerKeyCommands.cs"/>
         <Compile Include="Core\PlayerKeys.cs"/>
         <Compile Include="Core\PoVCompatibility.cs"/>
-        <Compile Include="Core\PoVWorld.cs"/>
+        <Compile Include="Core\WorldBossKeys.cs"/>
+        <Compile Include="Core\CoahCompatibility.cs"/>
         <Compile Include="Core\PoVShops.cs"/>
         <Compile Include="Core\PoVShopDisplay.cs"/>
         <Compile Include="Core\PrefabOwnerResolver.cs"/>

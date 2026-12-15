@@ -67,32 +67,23 @@ internal static class PoVCompatibility
 
     private static void CheckDependencies(Assembly pov)
     {
-        void Check(Type type, string method, Type[] args, string patchType, string kind, string owner,
-            string? patchName = null)
+        void Check(Type type, string method, Type[] args, string patchType, string kind)
         {
             MethodInfo target = AccessTools.DeclaredMethod(type, method, args);
             var info = Harmony.GetPatchInfo(target);
-            var list = kind == "Prefix" ? info?.Prefixes : kind == "Postfix" ? info?.Postfixes : info?.Transpilers;
-            Assembly expected = owner == Guid ? pov : typeof(PoVCompatibility).Assembly;
-            if (list == null || list.Count(p => p.owner == owner && p.PatchMethod.DeclaringType?.Assembly == expected
-                    && p.PatchMethod.DeclaringType.FullName == patchType && p.PatchMethod.Name == (patchName ?? kind)) != 1)
+            var list = kind == "Prefix" ? info?.Prefixes : info?.Postfixes;
+            if (list == null || list.Count(p => p.owner == Guid && p.PatchMethod.DeclaringType?.Assembly == pov
+                    && p.PatchMethod.DeclaringType.FullName == patchType && p.PatchMethod.Name == kind) != 1)
                 throw new InvalidOperationException($"Missing or duplicate {patchType}.{kind} on {type.Name}.{method}.");
         }
 
-        Check(typeof(Character), "OnDeath", Type.EmptyTypes, "PassiveTree.ProgressAwards+BossDeath", "Prefix", Guid);
-        Check(typeof(Character), "OnDeath", Type.EmptyTypes, typeof(DefeatKeyPatches).FullName,
-            "Postfix", YouAreNotWorthyPlugin.ModGUID);
-        Check(typeof(Character), "OnDeath", Type.EmptyTypes, typeof(Character_OnDeath_DefeatKey_Patch).FullName,
-            "Transpiler", YouAreNotWorthyPlugin.ModGUID);
-        Check(typeof(ZoneSystem), "GetGlobalKey", new[] { typeof(string) },
-            typeof(ZoneSystem_GetGlobalKey_Patches).FullName, "Prefix", YouAreNotWorthyPlugin.ModGUID, "StringPrefix");
+        Check(typeof(Character), "OnDeath", Type.EmptyTypes, "PassiveTree.ProgressAwards+BossDeath", "Prefix");
+        WorldBossKeys.CheckCorePatches();
         Check(typeof(ZoneSystem), "RPC_SetGlobalKey", new[] { typeof(long), typeof(string) },
-            typeof(ZoneSystem_RPC_SetGlobalKey_Patch).FullName, "Prefix", YouAreNotWorthyPlugin.ModGUID);
-        Check(typeof(ZoneSystem), "RPC_SetGlobalKey", new[] { typeof(long), typeof(string) },
-            "PassiveTree.WorldKeys+Divert", "Prefix", Guid);
+            "PassiveTree.WorldKeys+Divert", "Prefix");
         Check(typeof(ZoneSystem), "GetGlobalKey", new[] { typeof(string), typeof(string).MakeByRefType() },
-            "PassiveTree.WorldKeys+ReadFallback", "Postfix", Guid);
-        Check(typeof(ZoneSystem), "PrepareSave", Type.EmptyTypes, "PassiveTree.WorldKeys+Save", "Postfix", Guid);
+            "PassiveTree.WorldKeys+ReadFallback", "Postfix");
+        Check(typeof(ZoneSystem), "PrepareSave", Type.EmptyTypes, "PassiveTree.WorldKeys+Save", "Postfix");
     }
 
     // Separate Harmony owner: a failed contract must not unpatch core YNW or another mod.
@@ -229,9 +220,12 @@ internal static class PoVCompatibility
             throw new InvalidOperationException($"PoV key source changed in {original}.");
         read.opcode = OpCodes.Call;
         read.operand = stock ? AccessTools.Method(typeof(PoVCompatibility), nameof(StockKey))
-            : AccessTools.Method(typeof(PoVWorld), nameof(PoVWorld.Has));
+            : AccessTools.Method(typeof(PoVCompatibility), nameof(ReadWorldKey));
         return code;
     }
+
+    private static bool ReadWorldKey(ZoneSystem zone, string key) =>
+        Active ? WorldBossKeys.Has(zone, key) : zone.GetGlobalKey(key);
 
     // The same two loot helpers also serve tooltips, rune rerolls and personal drops.
     // Limit the replacement to synchronous execution of the two stock builders.
@@ -244,7 +238,7 @@ internal static class PoVCompatibility
     private static void EndStock(int __state) => _stockDepth = __state;
 
     private static bool StockKey(ZoneSystem zone, string key) =>
-        _stockDepth > 0 ? PoVWorld.Has(zone, key) : zone.GetGlobalKey(key);
+        _stockDepth > 0 ? ReadWorldKey(zone, key) : zone.GetGlobalKey(key);
 
     private static string? Requirement(ItemDrop.ItemData item)
     {
@@ -328,11 +322,11 @@ internal static class PoVCompatibility
 
     internal static void Shutdown()
     {
-        bool releaseTracker = _installed != null && !BossDamageCredit.Enabled;
+        bool wasInstalled = _installed != null;
         _installed = null;
         _pendingStop = null;
         _stockDepth = 0;
-        if (releaseTracker)
+        if (wasInstalled && !BossDamageCredit.TrackDeaths)
             BossDamageCredit.ResetWorld();
         _harmony?.UnpatchSelf();
         _harmony = null;

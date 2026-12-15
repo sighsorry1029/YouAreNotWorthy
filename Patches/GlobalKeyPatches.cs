@@ -78,8 +78,8 @@ internal static class ZoneSystem_RPC_SetGlobalKey_Patch
 {
     private static bool Prefix(long sender, string name)
     {
-        if (PoVWorld.IsMarker(name))
-            return PoVWorld.IsAuthority(sender);
+        if (WorldBossKeys.IsMarker(name))
+            return WorldBossKeys.IsAuthority(sender);
         KeyReferenceWriter.ObserveGlobalKey(name);
         if (!ProgressionIndex.TryRegisterPersonalKey(name, out string canonicalKey))
         {
@@ -104,10 +104,10 @@ internal static class ZoneSystem_RPC_SetGlobalKey_Patch
 }
 
 [HarmonyPatch(typeof(ZoneSystem), "RPC_RemoveGlobalKey")]
-internal static class ZoneSystem_RemovePoVMarker
+internal static class ZoneSystem_RemoveBossMarker
 {
     private static bool Prefix(long sender, string name) =>
-        !PoVWorld.IsMarker(name) || PoVWorld.IsAuthority(sender);
+        !WorldBossKeys.IsMarker(name) || WorldBossKeys.IsAuthority(sender);
 }
 
 [HarmonyPatch]

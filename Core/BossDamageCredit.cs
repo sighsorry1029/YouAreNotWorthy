@@ -22,7 +22,7 @@ internal static class BossDamageCredit
 
     private static int _windowSeconds;
     internal static bool Enabled => _windowSeconds > 0;
-    internal static bool TrackDeaths => Enabled || PoVCompatibility.Active;
+    internal static bool TrackDeaths => Enabled || PoVCompatibility.Active || CoahCompatibility.Active;
     private static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 
     internal static void SetWindow(int seconds)
@@ -286,7 +286,7 @@ internal static class BossDamageCredit
             if (fight.HasDeath && !fight.Expired(Now))
             {
                 fight.Confirm(PlayerKeys.Grant);
-                PoVWorld.Record(fight.ConfirmedBossKey);
+                WorldBossKeys.Record(fight.ConfirmedBossKey);
             }
             else
                 Fights.Remove(zdo.m_uid);
@@ -296,6 +296,14 @@ internal static class BossDamageCredit
             Fights.Remove(zdo.m_uid);
             YouAreNotWorthyPlugin.Log.LogWarning($"Could not finish boss damage credit: {ex.Message}");
         }
+    }
+
+    // An arena reset can destroy a boss whose owner already reported a kill.
+    // Its delayed removal must still finish personal rewards without undoing the reset.
+    internal static void CancelPendingWorldDefeat(string key)
+    {
+        foreach (Fight fight in Fights.Values)
+            fight.CancelWorldDefeat(key);
     }
 
     internal static void Expire()
@@ -334,10 +342,17 @@ internal static class BossDamageCredit
         private double _death;
         private double _eventTime;
         private bool _confirmed;
+        private bool _worldDefeatCancelled;
         internal bool HasDeath => _outside.Count != 0;
         // Configured bonus keys and unconfirmed owner reports never advance the world.
-        internal string? ConfirmedBossKey => _confirmed && !string.IsNullOrEmpty(_nativeKey)
+        internal string? ConfirmedBossKey => _confirmed && !_worldDefeatCancelled && !string.IsNullOrEmpty(_nativeKey)
             && HasReward(_nativeKey) ? _nativeKey : null;
+
+        internal void CancelWorldDefeat(string key)
+        {
+            if (HasDeath && string.Equals(_nativeKey, key, StringComparison.OrdinalIgnoreCase))
+                _worldDefeatCancelled = true;
+        }
 
         internal Fight(string nativeKey, string prefab, int window)
         {
@@ -475,6 +490,7 @@ internal static class BossDamageCreditPatches
     private static void StartScene()
     {
         PoVCompatibility.Refresh();
+        CoahCompatibility.Refresh();
         BossDamageCredit.StartWorld();
     }
 

@@ -49,13 +49,14 @@ For before/after comparison, keep this verifier fixed and run it once with
 `--repo <baseline checkout>` and once with `--repo <updated checkout>`. Build both
 plugin DLLs first and use the same game installation for both runs.
 
-## Optional PoV compatibility checks on Windows x64
+## Optional PoV and COAH compatibility checks on Windows x64
 
 Run the following command from the project root with a BepInEx directory that
 contains Path of Valheiman. Supply the profile path used for the test.
 
 ```powershell
 .\Verification\Verify-PoV.ps1 -BepInExPath $profileBepInEx
+.\Verification\Verify-PoV.ps1 -BepInExPath $profileBepInEx -CoahDll $pathToCoahDll
 ```
 
 The script builds only the separate .NET Framework 4.8 verifier and reads the
@@ -63,7 +64,7 @@ existing `bin\Debug\YouAreNotWorthy.dll`. Use `-PluginDll`, `-PoVDll` and
 `-ManagedPath` to override the defaults. The selected Valheim installation
 must have its original Managed directory and MonoBleedingEdge runtime.
 Each case uses a separate process and loads the game's x64 Mono runtime.
-The script prints the SHA-256 hashes of both plugins, HarmonyX and the game DLL.
+The script prints the SHA-256 hashes of the selected plugins, HarmonyX and the game DLL.
 
 The checks register the relevant YNW and PoV Harmony patches in both orders
 and exercise `TryActivate`, `CheckDependencies`, `Install` and `Shutdown`. They check
@@ -73,12 +74,26 @@ changed patch. Mono.Cecil creates in-memory variants with a new version and
 MVID, a changed boss key calculation or an inverted purchase branch. It never
 rewrites the installed files.
 
+With `-CoahDll`, additional cases load Children of the Ancient Heart alone
+and alongside PoV. They check both loading orders, arena and treasure reads,
+the two arena reset sites, personal Cwanytyp queries, and independent shutdown
+with distant rewards disabled. They also exercise missing patches, an unrelated
+rebuild, a different reset key and a change to the next altar key requirement.
+
 The harness uses HarmonyX 2.9's wrapper generation with an isolated patch
 backend. It disables the global stack trace hooks in the test process and
 does not redirect game methods. It injects the stock nesting depth and uses
 an uninitialized ZoneSystem with an in-memory key dictionary to test reads
 and leaving the scope. Plugin startup, live scope entry, networking, real
 shop transactions and world persistence still require gameplay checks.
+
+On a test server with COAH, set `BossDamageCreditSeconds = 0`. Check the
+first and subsequent land/cargo conditions before and after the Elder and
+Bonemass. Check a blank condition and a different configured boss. Defeat
+Astronikus, restart the server and revisit the empty arena. Verify that
+`coah arena renew` resets only Astronikus and permits another defeat.
+Repeat with PoV enabled. Keep a second character out of the fights to check
+personal rewards and Cwanytyp eligibility separately.
 
 ## What the .NET 8 verifier checks
 
@@ -96,6 +111,11 @@ shop transactions and world persistence still require gameplay checks.
 - Personal/shared key classification, embedded default YAML validation/index compilation,
   the same read-only checks for the selected game's local progression.yml when present, and the
   1.0 spawn precheck followed by refusal when no eligible player exists.
+- Children of the Ancient Heart 1.2.4 world markers pass through both the
+  `GetGlobalKey(string)` and `RPC_SetGlobalKey` prefixes without a local player.
+  Astronikus and similarly named custom keys retain personal queries. The
+  verifier runs the compiled YNW prefixes in isolation. Checking chest counts
+  across a world save and restart requires a server running both mods.
 - PoV 4.10.1/5.0.3 world-key classification and refusal of personal registration,
   including altar/vein placement, Blight scheduling, monolith rewards/sieges,
   salvage pins, combat setup and first-drop markers. Cases include long layouts,

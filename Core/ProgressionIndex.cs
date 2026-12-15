@@ -33,6 +33,28 @@ internal static class ProgressionIndex
         "season_fall",
         "season_summer",
         "season_spring",
+        // Children of the Ancient Heart rechecks these world markers on the
+        // server. A missing treasure marker can recreate persistent chests.
+        "coah_treasure_gen",
+        "coah_treasure_dungeon4",
+        "coah_treasure_castle",
+        "coah_dungeon_key",
+        "coah_castle_floating1",
+        "coah_castle_nochests2",
+        "coah_dungeon_frame_1",
+        "coah_dungeon_template_1",
+        "coah_posts_restored_1",
+        "coah_torches_removed_1",
+        "coah_mechanism_placed",
+        // The three altar victories advance the same puzzle for the whole world.
+        "coah_altar_key",
+        "coah_altar_gem",
+        "coah_altar_shield",
+        "coah_boss_key",
+        "coah_boss_gem",
+        "coah_boss_shield",
+        "coah_heart_burst",
+        "coah_colossus_awake",
         // Path of Valheiman server placement, cleanup and world-setting markers.
         "pov_monolith_placed_2",
         "pov_monolith_reset_1",
@@ -181,7 +203,7 @@ internal static class ProgressionIndex
         }
 
         string normalizedKey = ValheimNameUtils.NormalizeKey(booleanKey);
-        if (SharedBooleanKeys.Contains(normalizedKey) || PoVWorld.IsMarker(normalizedKey))
+        if (SharedBooleanKeys.Contains(normalizedKey) || WorldBossKeys.IsMarker(normalizedKey))
         {
             return true;
         }

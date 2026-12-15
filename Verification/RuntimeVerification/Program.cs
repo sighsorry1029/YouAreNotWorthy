@@ -553,6 +553,9 @@ internal static class Program
             foreach ((string key, string canonical) in new[]
                      {
                          (" DeFeAtEd_EiKtHyR ", "defeated_eikthyr"),
+                         ("defeated_coah_astronikus", "defeated_coah_astronikus"),
+                         ("coah_treasure_gen_custom", "coah_treasure_gen_custom"),
+                         ("coah_boss_extra", "coah_boss_extra"),
                          ("YNW_Verification_Custom", "YNW_Verification_Custom"),
                          ("ynw_verification_custom", "YNW_Verification_Custom")
                      })
@@ -579,6 +582,31 @@ internal static class Program
                         stringPrefix(key, ref result) && result == initial
                         && NativeQueryCount == 0 && ObservedQueryCount == 1);
                 }
+            }
+
+            // COAH checks its markers again on a server with no local character.
+            // Both the original write and the subsequent world read must run.
+            Type writePatch = plugin.GetType("YouAreNotWorthy.ZoneSystem_RPC_SetGlobalKey_Patch", true);
+            var writePrefix = (Func<long, string, bool>)ReemitForChecks(
+                ExactMethod(writePatch, "Prefix", typeof(long), typeof(string)),
+                (ExactMethod(writer, "ObserveGlobalKey", typeof(string)),
+                    typeof(Program).GetMethod(nameof(ObserveQueryStub), All)))
+                .CreateDelegate(typeof(Func<long, string, bool>));
+            foreach (string key in new[]
+                     {
+                         "coah_treasure_gen", "coah_treasure_dungeon4", "coah_treasure_castle", "coah_dungeon_key",
+                         "coah_castle_floating1", "coah_castle_nochests2", "coah_dungeon_frame_1",
+                         "coah_dungeon_template_1", "coah_posts_restored_1", "coah_torches_removed_1",
+                         "coah_mechanism_placed", "coah_heart_burst", "coah_colossus_awake",
+                         "coah_altar_key", "coah_altar_gem", "coah_altar_shield",
+                         "coah_boss_key", "coah_boss_gem", "coah_boss_shield"
+                     })
+            {
+                ResetQuery(false);
+                bool result = true;
+                Check("COAH reads world state without a local player: " + key,
+                    stringPrefix(key, ref result) && result && NativeQueryCount == 0);
+                Check("COAH allows the original world write: " + key, writePrefix(123L, key));
             }
 
             MethodInfo addEnums = writer.GetMethod("AddEnumGlobalKeys", All);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.7
+
+- Fix a treasure generation loop with Children of the Ancient Heart (COAH), tested with 1.2.4. Dedicated servers now recognize COAH's saved chest, dungeon, castle and altar progress.
+- Astronikus stays defeated across server restarts. To fight him again, a server admin can use `coah arena renew`.
+- Land chests and cargo now check the world's boss kills for COAH's `defeated_*` altar key requirements. By default, the Elder unlocks the first key and Bonemass unlocks the next two. YNW still awards boss keys individually, and Cwanytyp still checks each character's own keys.
+- COAH and Path of Valheiman share the same world boss records. If an older world has only personal keys for a boss, defeat that boss again to record the kill in that world.
+- Update the host or dedicated server and all clients to YNW 1.1.7 together.
+
 ## 1.1.6
 
 - Add optional compatibility with Path of Valheiman (PoV), tested with 7.5.7. YNW decides who earns a personal boss key. PoV can still share its own achievements, points and Halls locations with other players.
