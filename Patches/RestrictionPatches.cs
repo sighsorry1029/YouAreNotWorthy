@@ -563,6 +563,7 @@ internal static class ItemTierCacheLifecyclePatches
         RequirementTextResolver.InvalidateSources();
         ItemReferenceWriter.MarkDirty(ownerSourcesChanged: true);
         KeyReferenceWriter.MarkDirty();
+        DefeatKeyCatalog.Invalidate();
     }
 }
 

@@ -89,8 +89,6 @@ internal static class Program
         if (scenario == "coah-first")
             Reject(() => Call(arena, "TryActivate", coah), "YouAreNotWorthy.DefeatKeyPatches");
         if (scenario != "pov-first") PatchYNW();
-        Check(!(bool)Call(credit, "get_Enabled") && !(bool)Call(credit, "get_TrackDeaths"),
-            "Death tracking active before installation with a zero damage window.");
         if (scenario == "ynw-only")
         {
             Call(compat, "TryActivate", new object[] { null });
@@ -134,18 +132,16 @@ internal static class Program
         Call(compat, "TryActivate", pov);
         Call(compat, "TryActivate", pov);
         Check((bool)Call(compat, "get_Active") && (bool)Call(compat, "PatchesIntact"), "Incomplete activation.");
-        Check((bool)Call(credit, "get_TrackDeaths") && !(bool)Call(credit, "get_Enabled"),
-            "World tracking must work without enabling distant rewards.");
         VerifyHooks(own);
         VerifyScope(compat, plugin);
         if (scenario == "coah-pov")
         {
             Call(arena, "TryActivate", coah);
             Call(compat, "Shutdown");
-            Check((bool)Call(arena, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths"), "PoV shutdown broke COAH.");
+            Check((bool)Call(arena, "AtBoundary"), "PoV shutdown broke COAH.");
             Call(compat, "TryActivate", pov);
             Call(arena, "Shutdown");
-            Check((bool)Call(compat, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths"), "COAH shutdown broke PoV.");
+            Check((bool)Call(compat, "AtBoundary"), "COAH shutdown broke PoV.");
         }
         if (scenario == "partial")
         {
@@ -155,11 +151,10 @@ internal static class Program
             Check(!(bool)Call(compat, "AtBoundary") && !(bool)Call(compat, "get_Active"),
                 "A partial integration remained active at the next stock or purchase check.");
         }
-        Call(compat, "Shutdown");
+        VerifyIntegrationShutdown(compat, credit);
         Call(compat, "Shutdown");
         Check(!own.GetPatchedMethods().Any() && !(bool)Call(compat, "get_Active") &&
             before.SequenceEqual(PatchSet()), "Shutdown left patches behind or removed someone else's patches.");
-        Check(!(bool)Call(credit, "get_TrackDeaths"), "Death tracking stayed active after shutdown.");
         if (scenario == "partial")
         {
             MethodBase save = other.GetPatchedMethods().Single(m => m.Name == "PrepareSave");
@@ -259,6 +254,20 @@ internal static class Program
         return Assembly.Load(output.ToArray());
     }
 
+    private static void VerifyIntegrationShutdown(Type compat, Type credit)
+    {
+        // The encounter belongs to the world even when the last optional integration stops.
+        var fights = (System.Collections.IDictionary)AccessTools.DeclaredField(credit, "Fights").GetValue(null);
+        var id = Activator.CreateInstance(Assembly.Load("assembly_valheim").GetType("ZDOID", true), 100L, 1u);
+        var fight = Activator.CreateInstance(credit.GetNestedType("Fight", BindingFlags.NonPublic),
+            BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { "defeated_dragon", "Dragon" }, null);
+        fights.Add(id, fight);
+        Call(compat, "Shutdown");
+        Check(ReferenceEquals(fights[id], fight), "Integration shutdown discarded an active boss encounter.");
+        Call(credit, "ResetWorld");
+        Check(fights.Count == 0, "World reset retained boss encounters.");
+    }
+
     private static void VerifyCoah(string scenario, Assembly coah, Type compat, Type credit)
     {
         string[] before = PatchSet();
@@ -275,8 +284,7 @@ internal static class Program
         {
             Call(compat, "TryActivate", coah);
             Call(compat, "TryActivate", coah);
-            Check((bool)Call(compat, "AtBoundary") && (bool)Call(credit, "get_TrackDeaths") &&
-                !(bool)Call(credit, "get_Enabled"), "COAH requires world tracking even without distant rewards.");
+            Check((bool)Call(compat, "AtBoundary"), "COAH world tracking did not activate.");
             var targets = own.GetPatchedMethods().ToArray();
             Check(targets.Length == 4, "Wrong number of COAH targets.");
             foreach (string name in new[] { "get_Defeated", "Open", "Renew", "Command" })
@@ -308,9 +316,9 @@ internal static class Program
                 own.Unpatch(targets.Single(m => m.Name == "Renew"), HarmonyPatchType.Transpiler, own.Id);
                 Check(!Read(boss) && !(bool)Call(compat, "get_Active"), "Partial COAH integration stayed active.");
             }
-            Call(compat, "Shutdown");
+            VerifyIntegrationShutdown(compat, credit);
         }
-        Check(!(bool)Call(credit, "get_TrackDeaths") && !(bool)Call(compat, "get_Active") &&
+        Check(!(bool)Call(compat, "get_Active") &&
             before.SequenceEqual(PatchSet()), "Failed to restore pre-COAH state.");
     }
 
@@ -318,7 +326,7 @@ internal static class Program
     {
         Type world = plugin.GetType("YouAreNotWorthy.WorldBossKeys", true);
         Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
-        var shared = AccessTools.DeclaredMethod(index, "IsSharedWorldKey", new[] { typeof(string) });
+        var shared = AccessTools.DeclaredMethod(index, "IsReservedWorldKey", new[] { typeof(string) });
         bool Shared(string key) => (bool)shared.Invoke(null, new object[] { key });
         Check(Shared("pov_mirror_first_totem") && !Shared("pov_mirror_first_totem2"), "Mirror exception too broad.");
         foreach (string key in new[] { "defeated_gdking", "defeated_fader", "defeated_coah_astronikus" })
@@ -331,7 +339,7 @@ internal static class Program
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         foreach (string key in new[] { "defeated_fader", "custom_reward" })
         {
-            var example = Activator.CreateInstance(fight, flags, null, new object[] { "defeated_fader", "Fader", 0 }, null);
+            var example = Activator.CreateInstance(fight, flags, null, new object[] { "defeated_fader", "Fader" }, null);
             string Confirmed() => (string)fight.GetProperty("ConfirmedBossKey", flags).GetValue(example);
             fight.GetMethod("StartReward", flags).Invoke(example, new object[] { key, 1L, 1d, 1d });
             Check(Confirmed() == null, "Unconfirmed death credited.");
@@ -341,7 +349,7 @@ internal static class Program
         const string boss = "defeated_coah_astronikus";
         foreach (string reset in new[] { boss, "defeated_fader" })
         {
-            var pending = Activator.CreateInstance(fight, flags, null, new object[] { boss, "COAH_Astronikus", 0 }, null);
+            var pending = Activator.CreateInstance(fight, flags, null, new object[] { boss, "COAH_Astronikus" }, null);
             fight.GetMethod("StartReward", flags).Invoke(pending, new object[] { boss, 1L, 1d, 1d });
             fight.GetMethod("CancelWorldDefeat", flags).Invoke(pending, new object[] { reset });
             fight.GetMethod("Confirm", flags).Invoke(pending, new object[] { null });

@@ -130,6 +130,7 @@ internal static class LocationIconConfigLoader
             return false;
         }
 
+        ProgressionIndex.SetLocationKeys(locations.Values);
         _current = locations;
         AppliedYaml = yaml;
         IsConfigured = true;
@@ -218,7 +219,7 @@ internal static class LocationIconConfigLoader
                 continue;
             }
 
-            if (!ProgressionIndex.TryResolvePersonalKey(configuredKey, out string canonicalKey))
+            if (!ProgressionIndex.TryGetConfigKeyName(configuredKey, out string canonicalKey))
             {
                 errors.Add(
                     $"Location-icon identifier '{identifier}' uses shared, value-bearing, or otherwise invalid key '{configuredKey}'.");

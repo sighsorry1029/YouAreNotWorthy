@@ -322,12 +322,9 @@ internal static class PoVCompatibility
 
     internal static void Shutdown()
     {
-        bool wasInstalled = _installed != null;
         _installed = null;
         _pendingStop = null;
         _stockDepth = 0;
-        if (wasInstalled && !BossDamageCredit.TrackDeaths)
-            BossDamageCredit.ResetWorld();
         _harmony?.UnpatchSelf();
         _harmony = null;
         _roomRow = null;

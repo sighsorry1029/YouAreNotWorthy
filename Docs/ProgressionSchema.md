@@ -6,10 +6,9 @@
 
 ## 1. 기능 개요
 
-YNW는 값이 없고 예약되지 않은 boolean global key를 캐릭터별 native unique key로
-개인화한다. 같은 world의 플레이어라도 각자 보유한 key에 따라 trader, raid, spawn 및
-아이템 사용 결과가 달라질 수 있다. 값이 있는 global key, world modifier, 계절과 같은
-공유 상태는 Vanilla world key로 유지한다.
+YNW는 바닐라 진행 키와 등록된 몬스터의 처치 키, 설정에서 지정한 개인 키를 캐릭터별로
+관리한다. 같은 월드에서도 보유 키에 따라 거래, 습격, 스폰 및 아이템 사용 조건이 달라진다.
+출처가 확인되지 않은 글로벌 키는 기본적으로 원래 모드가 읽고 쓰도록 둔다.
 
 핵심 설정 파일은 다음 경로에 생성된다. Korean 번역은 DLL에 내장되며 별도 번역
 폴더나 파일을 생성하지 않는다.
@@ -31,10 +30,10 @@ literal을 기록한다. `items.reference.yml`은 YNW가 정적으로 식별할 
 후보와 최종 요구 personal key를 prefab owner 및 원본 `ItemType`별로 기록한다. YNW는 두
 파일을 설정으로 읽거나 ServerSync로 보내지 않으므로 편집해도 동작이 바뀌지 않는다.
 
-YNW는 BepInEx `.cfg` option을 노출하지 않는다. ServerSync lock은 항상 켜져 있고,
-item restriction은 로컬 캐릭터가 server admin이면서 Vanilla debug mode일 때만 우회한다.
-차단 중앙 문구의 재표시 간격은 1초로 고정한다. 이전
-`sighsorry.YouAreNotWorthy.cfg`는 동작에 사용하지 않으며 삭제·migration하지 않는다.
+호스트 또는 데디케이트 서버의 `BepInEx/config/sighsorry.YouAreNotWorthy.cfg`에서
+`[Progression]`의 `PersonalizeUnknownGlobalKeys`를 설정한다.
+이 값은 ServerSync로 동기화된다. 아이템 제한은 로컬 캐릭터가 서버 관리자이면서 바닐라
+디버그 모드일 때만 우회한다. 차단 중앙 문구의 재표시 간격은 1초로 고정한다.
 
 ## 2. `progression.yml` 전체 구조
 
@@ -435,13 +434,28 @@ key item도 `resources`에 직접 명시되거나 생산 경로를 통해 tier�
 
 ### 7.1 분류
 
-YNW는 처음 만난 값 없는 비예약 boolean global key를 personal key로 등록한다. 다음은
-world state로 유지한다.
+기본값은 `PersonalizeUnknownGlobalKeys = false`다. 아래 근거가 있는 키만 개인화한다.
 
-- `key=value` 형태의 value-bearing global key
+- 확인된 바닐라 진행 키. 힐디르 상자 반납과 `LastBossGate_Open`도 포함한다.
+- 서버에 등록된 프리팹의 루트 `Character.m_defeatSetGlobalKey`. 서버는 월드 시작 시 목록을
+  수집해 클라이언트에 보낸다. Monstrum의 `defeated_asmodeus`가 여기에 해당한다.
+- `progression.yml`의 `defeatKeys` 및 티어 `requiredKey`, `locations.yml`에 명시한 개인 키.
+
+`defeated_` 접두사, 습격·스폰 조건의 참조, 관리자 명령이나 일반 조회만으로는 글로벌 키를
+개인화하지 않는다. 실제 분류는 서버 `keys.reference.yml`의 `handling`에서 확인한다.
+콘텐츠 모드나 등록 프리팹을 교체한 경우 월드를 다시 시작한다.
+
+1.1.7처럼 출처가 확인되지 않은 불리언 키도 개인화해야 한다면 `true`로 설정한다.
+이 경우 외부 모드의 새 월드 기록이 차단될 수 있다. 설정을 바꿔도 기존 캐릭터 키와
+월드 기록을 서로 복사하거나 삭제하지 않는다. 캐릭터에만 있는 기록은 월드 조건을 충족하지 않는다.
+
+다음 키는 설정값과 관계없이 월드에 유지한다.
+
+- `ResourceRate 2`처럼 값이 있는 글로벌 키
 - server/world modifier와 예약 enum 영역
 - `PlayerEvents`, `activeBosses`, `AshlandsOcean` 같은 공유 옵션·상태
 - `season_winter`, `season_fall`, `season_summer`, `season_spring`
+- PoV와 COAH의 예약된 월드 기록 및 YNW의 월드 보스 처치 기록
 
 ### 7.2 읽기
 
@@ -460,17 +474,20 @@ Personal boolean key write는 world에 기록하지 않고 사건 위치 64m 안
 - `Vegvisir.Interact`: Vegvisir 위치
 - 별도 위치가 없는 일반 mod/console write: 요청 플레이어 위치 fallback
 
-보스 처치 시에는 같은 보스에게 마지막으로 직접 피해를 준 지 기본 60초 이내인 캐릭터도
-거리에 관계없이 지급받는다. 호스트 또는 데디케이트 서버의
-`BepInEx/config/sighsorry.YouAreNotWorthy.cfg`에서 `[Progression]` 아래
-`BossDamageCreditSeconds`로 시간을 조정할 수 있다. 서버가 이 값을 클라이언트에
-동기화하며, `0`으로 설정하면 거리 조건으로만 지급한다. 보스마다 각 공격자의 첫 타격은
-즉시 보고하고 이후 연타는 1초에 한 번만 보고한다. 이를 감안해 서버는 마지막 보고부터
-설정값보다 1초 더 인정한다(기본 61초). 공격 후 포탈을
-탔거나 다른 플레이어가 보스 시뮬레이션을 넘겨받아도 같은 캐릭터로 계속 접속해 있으면
-인정된다. 64m 안에서는 공격할 필요가 없다. 기록은 보스 개체별이며 펫의 공격이나
-화상·독의 후속 피해는 시간을 갱신하지 않는다. 설정 변경이나 월드 재시작 시 전투 기록은
-초기화된다. 일반 몬스터 또는 제단 등의 상호작용에는 추가 지급을 적용하지 않는다.
+보스 사망 위치에서 XYZ 직선거리 64m 미만이면 공격하지 않아도 지급받는다.
+그 밖에서도 같은 캐릭터로 계속 접속해 있고, 해당 보스에게 최근 **60초 이내**에 직접 피해를 줬으며
+사망 시 XZ 수평거리가 **160m 미만**이면 지급받는다. 서버가 사망 보고를 처리할 때
+확인한 플레이어 위치를 사용한다. 모더가 높이 날고 있어도 수평거리 120m에서는
+직접 피해로 인정받을 수 있다. 공격 후 포탈로 이동해 3km 밖에 머물면 지급받지 못한다.
+
+직접 피해 인정 시간은 60초로 고정된다. 기존 설정 파일에 `BossDamageCreditSeconds`가
+남아 있어도 YNW는 그 값을 무시한다. 이전에 `0`을 사용한 서버에도 같은 규칙이 적용된다.
+보스마다 각 공격자의 첫 타격은 즉시 보고하고 이후 연타는 1초에 한 번만 보고한다.
+이를 보정하기 위해 서버는 마지막 보고부터 61초까지 인정한다.
+
+다른 플레이어가 보스 시뮬레이션을 넘겨받아도 피해 기록은 유지된다. 기록은 보스 개체별이며
+펫의 공격이나 화상·독의 후속 피해는 시간을 갱신하지 않는다. 월드를 재시작하면 전투 기록은
+초기화된다. 일반 몬스터 처치나 제단 등의 상호작용에는 추가 지급을 적용하지 않는다.
 
 Fallback 요청 플레이어를 찾지 못하면 world write는 차단하지만 위치를
 추측해 personal key를 지급하지 않는다. 공유/value key write는 Vanilla대로 world에
@@ -664,7 +681,8 @@ version을 요구하며 `keys.reference.yml`과 `items.reference.yml`은 동기�
 11. admin 단독, debug 단독, admin+debug를 구분해 시험한다.
 12. 두 YAML을 하나씩 잘못 편집해 해당 파일의 이전 LKG만 유지되고 다른 설정은 정상 reload되는지
     확인한다.
-13. 사망·Hildir 반납·OfferingBowl·Vegvisir 사건의 XYZ 거리 63.9m/64m/64.1m 경계를 확인한다. 거리 조건만으로는 정확히 64m부터 지급 대상에서 제외된다. 보스 시험 시 `BossDamageCreditSeconds = 0`으로 거리 지급만 확인할 수 있다.
+13. 사망·Hildir 반납·OfferingBowl·Vegvisir 사건의 XYZ 거리 63.9m/64m/64.1m 경계를 확인한다. 보스 시험에는 공격하지 않은 캐릭터를 포함해 정확히 64m부터 근접 지급에서 제외되는지 확인한다.
+    최근 60초 안에 직접 공격한 캐릭터가 보스 사망 시 XZ 수평거리 159.9m에서는 지급받고 160m와 160.1m에서는 지급받지 못하는지 확인한다. 고도 차이와 포탈 이동도 시험한다.
 14. 비관리자/관리자, 잘못된 SteamID64, 로그아웃한 대상, `add`/`list`/`remove`, 제거 뒤
     정상 사건에 의한 재지급을 확인한다.
 15. 같은 character ID를 복제한 서로 다른 Steam 계정이 접속해도 SteamID64가 일치하는

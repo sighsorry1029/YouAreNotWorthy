@@ -218,7 +218,6 @@ internal static class KeyReferenceWriter
 
         if (!TryGetReadyRuntime(
                 out ZoneSystem zoneSystem,
-                out ZNetScene netScene,
                 out RandEventSystem eventSystem))
         {
             lock (Sync)
@@ -234,7 +233,7 @@ internal static class KeyReferenceWriter
 
         try
         {
-            string content = BuildContent(zoneSystem, netScene, eventSystem, observed);
+            string content = BuildContent(zoneSystem, eventSystem, observed);
             WriteIfChanged(content);
 
             lock (Sync)
@@ -265,11 +264,10 @@ internal static class KeyReferenceWriter
 
     private static bool TryGetReadyRuntime(
         out ZoneSystem zoneSystem,
-        out ZNetScene netScene,
         out RandEventSystem eventSystem)
     {
         zoneSystem = ZoneSystem.instance;
-        netScene = ZNetScene.instance;
+        ZNetScene netScene = ZNetScene.instance;
         eventSystem = RandEventSystem.instance;
         return (Object?)zoneSystem != null
                && (Object?)netScene != null
@@ -283,7 +281,6 @@ internal static class KeyReferenceWriter
 
     private static string BuildContent(
         ZoneSystem zoneSystem,
-        ZNetScene netScene,
         RandEventSystem eventSystem,
         IEnumerable<ObservedGlobalKeySnapshot> observed)
     {
@@ -294,7 +291,7 @@ internal static class KeyReferenceWriter
         AddEnumGlobalKeys(globalKeys);
         AddWorldFallbackKeys(zoneSystem, globalKeys);
         AddRaidKeys(eventSystem, globalKeys, playerBasedRaidKeys);
-        AddDefeatKeys(netScene, globalKeys);
+        AddDefeatKeys(globalKeys);
         AddObservedKeys(observed, globalKeys);
 
         KeyReferenceDocument document = new()
@@ -360,15 +357,11 @@ internal static class KeyReferenceWriter
         }
     }
 
-    private static void AddDefeatKeys(
-        ZNetScene netScene,
-        Dictionary<string, GlobalKeyBuilder> globalKeys)
+    private static void AddDefeatKeys(Dictionary<string, GlobalKeyBuilder> globalKeys)
     {
-        foreach (GameObject prefab in ValheimNameUtils.EnumerateRegisteredPrefabs(netScene))
+        foreach (var source in DefeatKeyCatalog.Sources)
         {
-            Character character = prefab.GetComponent<Character>();
-            if ((Object?)character == null
-                || !TryParseGlobalKey(character.m_defeatSetGlobalKey, out ParsedGlobalKey parsed))
+            if (!TryParseGlobalKey(source.Key, out ParsedGlobalKey parsed))
             {
                 continue;
             }
@@ -376,10 +369,9 @@ internal static class KeyReferenceWriter
             GlobalKeyBuilder builder = GetOrCreate(globalKeys, parsed.Identity);
             builder.AddName(parsed.Spelling, DefeatKeyPriority, isWorldFallback: false);
             builder.HasValue |= parsed.HasValue;
-            string prefabName = ValheimNameUtils.GetPrefabName(prefab);
-            if (prefabName.Length > 0)
+            if (source.Prefab.Length > 0)
             {
-                builder.DefeatPrefabs.Add(prefabName);
+                builder.DefeatPrefabs.Add(source.Prefab);
             }
         }
     }
@@ -503,9 +495,12 @@ internal static class KeyReferenceWriter
             "# This is a discovered catalog, not a world/player progress snapshot; values and presence are omitted.",
             "# globalKeys lists personalized entries first, followed by sharedWorld entries.",
             "#",
-            "# YNW personalizes every value-less, non-reserved global key. Its world write is blocked,",
-            $"# the same literal is granted as a native character unique key to active players within {PlayerKeys.PersonalKeyGrantRadius:0.##}m",
-            "# of the event position, and ordinary global-key reads are evaluated against that character key.",
+            ProgressionIndex.PersonalizeUnknownGlobalKeys
+                ? "# Legacy mode personalizes all non-reserved, value-less global keys."
+                : "# Vanilla progression, registered creature defeat keys and configured personal keys are personalized.",
+            "# Other keys marked sharedWorld keep their original world reads and writes.",
+            $"# Proximity grants require less than {PlayerKeys.PersonalKeyGrantRadius:0.##}m in 3D. Direct hits in the last {BossDamageCredit.CreditSeconds} seconds also qualify",
+            $"# if the player is less than {PlayerKeys.BossDamageHorizontalRadius:0.##}m horizontally from the boss when it dies.",
             "# Value-bearing keys and reserved modifiers/runtime state remain shared world keys.",
             "#",
             "# PlayerEvents OFF: raids use requiredGlobalKeys and forbiddenGlobalKeys. YNW evaluates",

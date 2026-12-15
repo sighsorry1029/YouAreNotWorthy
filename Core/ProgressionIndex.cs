@@ -78,11 +78,66 @@ internal static class ProgressionIndex
         internal Dictionary<string, string> PersonalKeys { get; } = new(StringComparer.Ordinal);
     }
 
+    // Some vanilla progression keys are absent from GlobalKeys or are set by
+    // interactions rather than creatures. Keep their spelling before world load.
+    private static readonly Dictionary<string, string> VanillaKeys = KeyNames(new[]
+    {
+        "defeated_eikthyr", "defeated_gdking", "defeated_bonemass", "defeated_dragon",
+        "defeated_goblinking", "defeated_queen", "defeated_fader", "defeated_frozenking",
+        "KilledTroll", "killed_surtling", "KilledBat", "StoneCircle",
+        "BossHildir1", "BossHildir2", "BossHildir3", "Hildir1", "Hildir2", "Hildir3",
+        "LastBossGate_Open", "defeated_serpent", "defeated_hive", "jotun_killed",
+        "elakingmole_defeated", "killed_frysling", "defeated_frozenking_p3", "defeated_writhan"
+    });
+
     private static IndexState _current = new();
+    private static Dictionary<string, string> _locationKeys = new();
+    private static Dictionary<string, string> _prefabKeys = new();
+    // Legacy spelling discovery is never evidence of a key's source.
+    private static readonly Dictionary<string, string> LegacyKeys = new(StringComparer.Ordinal);
+    internal static bool PersonalizeUnknownGlobalKeys { get; private set; }
+
+    private static Dictionary<string, string> KeyNames(IEnumerable<string> keys)
+    {
+        Dictionary<string, string> names = new(StringComparer.Ordinal);
+        foreach (string key in keys)
+        {
+            if (!TryGetConfigKeyName(key, out string name))
+                continue;
+            string normalized = ValheimNameUtils.NormalizeKey(name);
+            if (!names.ContainsKey(normalized))
+                names.Add(normalized, name);
+        }
+        return names;
+    }
+
+    internal static void SetUnknownKeyPolicy(bool personalize)
+    {
+        PersonalizeUnknownGlobalKeys = personalize;
+        LegacyKeys.Clear();
+    }
+
+    internal static void SetPrefabKeys(IEnumerable<string> keys)
+    {
+        _prefabKeys = KeyNames(keys);
+        LegacyKeys.Clear();
+    }
+
+    // Validate incoming YAML independently of a previous world's casing or
+    // keys observed locally before the server sent its configuration.
+    internal static bool TryGetConfigKeyName(string? key, out string name) =>
+        TryGetBooleanKeyName(key, out name) && !IsReservedWorldKey(name);
+
+    internal static void SetLocationKeys(IEnumerable<string> keys)
+    {
+        _locationKeys = KeyNames(keys);
+        LegacyKeys.Clear();
+    }
 
     internal static void Configure(ProgressionConfig progression)
     {
         _current = Build(progression);
+        LegacyKeys.Clear();
     }
 
     internal static void ValidateConfiguration(ProgressionConfig progression)
@@ -98,23 +153,28 @@ internal static class ProgressionIndex
             return false;
         }
 
-        string normalized = ValheimNameUtils.NormalizeKey(booleanKey);
-        if (normalized.Length > 0 && _current.PersonalKeys.TryGetValue(normalized, out canonicalKey))
-        {
-            return true;
-        }
-
-        canonicalKey = string.Empty;
-        return false;
+        return TryLookup(ValheimNameUtils.NormalizeKey(booleanKey), out canonicalKey);
     }
 
+    private static bool TryLookup(string normalized, out string name) =>
+        _current.PersonalKeys.TryGetValue(normalized, out name)
+        || _locationKeys.TryGetValue(normalized, out name)
+        || VanillaKeys.TryGetValue(normalized, out name)
+        || _prefabKeys.TryGetValue(normalized, out name)
+        || LegacyKeys.TryGetValue(normalized, out name);
+
+    // A character key named explicitly by an admin or YAML is valid even when
+    // global reads and writes of the same literal belong to another mod.
     internal static bool TryResolvePersonalKey(string? key, out string canonicalKey)
-        => TryResolveOrRegisterPersonalKey(key, registerIfMissing: false, out canonicalKey);
+        => Resolve(key, allowUnknown: true, register: false, out canonicalKey);
+
+    internal static bool TryResolvePersonalGlobalKey(string? key, out string canonicalKey)
+        => Resolve(key, PersonalizeUnknownGlobalKeys, register: false, out canonicalKey);
 
     internal static bool TryRegisterPersonalKey(string? key, out string canonicalKey)
-        => TryResolveOrRegisterPersonalKey(key, registerIfMissing: true, out canonicalKey);
+        => Resolve(key, PersonalizeUnknownGlobalKeys, register: true, out canonicalKey);
 
-    private static bool TryResolveOrRegisterPersonalKey(string? key, bool registerIfMissing, out string canonicalKey)
+    private static bool Resolve(string? key, bool allowUnknown, bool register, out string canonicalKey)
     {
         if (!TryGetBooleanKeyName(key, out canonicalKey))
         {
@@ -122,20 +182,19 @@ internal static class ProgressionIndex
         }
 
         string normalizedKey = ValheimNameUtils.NormalizeKey(canonicalKey);
-        if (normalizedKey.Length == 0 || IsSharedWorldKey(canonicalKey))
+        if (TryLookup(normalizedKey, out string existingKey))
+        {
+            canonicalKey = existingKey;
+            return true;
+        }
+        if (!allowUnknown || normalizedKey.Length == 0 || IsReservedWorldKey(canonicalKey))
         {
             canonicalKey = string.Empty;
             return false;
         }
 
-        if (_current.PersonalKeys.TryGetValue(normalizedKey, out string existingKey))
-        {
-            canonicalKey = existingKey;
-        }
-        else if (registerIfMissing)
-        {
-            _current.PersonalKeys[normalizedKey] = canonicalKey;
-        }
+        if (register)
+            LegacyKeys[normalizedKey] = canonicalKey;
 
         return true;
     }
@@ -188,7 +247,9 @@ internal static class ProgressionIndex
         return _current.ItemTierRanksByKey.TryGetValue(normalized, out rank);
     }
 
-    internal static bool IsSharedWorldKey(string? key)
+    internal static bool IsSharedWorldKey(string? key) => !TryResolvePersonalGlobalKey(key, out _);
+
+    internal static bool IsReservedWorldKey(string? key)
     {
         string rawKey = (key ?? string.Empty).Trim();
         if (rawKey.Length == 0)
@@ -367,7 +428,7 @@ internal static class ProgressionIndex
             return;
         }
 
-        if (IsSharedWorldKey(canonicalKey))
+        if (IsReservedWorldKey(canonicalKey))
         {
             throw new InvalidOperationException(
                 $"Global key '{canonicalKey}' is shared world state and cannot be registered as a personal key.");

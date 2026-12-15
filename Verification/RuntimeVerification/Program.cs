@@ -247,6 +247,7 @@ internal static class Program
         System.Console.WriteLine("[INFO] original game assembly: " + typeof(Player).Assembly.Location);
         VerifyConfiguration(plugin);
         VerifyGlobalKeyQueries(plugin);
+        VerifyGrantRanges(plugin);
         VerifyBossDamageCredit(plugin);
         VerifyRebirthGrants(plugin);
         VerifyCreatureConditionQueries(plugin);
@@ -343,6 +344,8 @@ internal static class Program
         return NativeQueryResult;
     }
 
+    private static bool ApiReadyStub() => true;
+
     private static DynamicMethod ReemitForChecks(
         MethodInfo method, params (MethodInfo Original, MethodInfo Replacement)[] replacements)
     {
@@ -367,6 +370,30 @@ internal static class Program
         }
         EmitAndJit(decoded, decoded.Instructions);
         return decoded.Method;
+    }
+
+    private static void VerifyGrantRanges(Assembly plugin)
+    {
+        var classify = ExactMethod(plugin.GetType("YouAreNotWorthy.PlayerKeys", true), "GetGrantRange",
+            typeof(Vector3), typeof(Vector3), typeof(bool));
+        var death = new Vector3(-300, 200, 400);
+        string Range(Vector3 player, bool verifiedBoss = true) =>
+            classify.Invoke(null, new object[] { player, death, verifiedBoss }).ToString();
+
+        Check("proximity alone uses strict 64m XYZ, including height",
+            Range(new(-300, 136.1f, 400)) == "Nearby"
+            && Range(new(-300, 136, 400), false) == "None"
+            && Range(new(-300, 136, 400)) == "BossDamage");
+        Check("only verified boss deaths allow recent hits below 160m horizontally, regardless of altitude",
+            Range(new(-180, 0, 400)) == "BossDamage" && Range(new(-180, 0, 400), false) == "None"
+            && Range(new(-300, 0, 559.9f)) == "BossDamage");
+        Check("160m XZ is a strict circular limit, including diagonals and portal departures",
+            Range(new(-140, 200, 400)) == "None" && Range(new(-300, 200, 239.9f)) == "None"
+            && Range(new(-204, 200, 528)) == "None" && Range(new(-204, 200, 527)) == "BossDamage"
+            && Range(new(-3300, 200, 400)) == "None");
+        Check("invalid coordinates cannot qualify for either grant",
+            Range(new(-300, float.NaN, 400)) == "None" && Range(new(float.PositiveInfinity, 200, 400)) == "None"
+            && classify.Invoke(null, new object[] { death, new Vector3(-300, float.NaN, 400), true }).ToString() == "None");
     }
 
     private static void VerifyBossDamageCredit(Assembly plugin)
@@ -404,7 +431,7 @@ internal static class Program
         Action<ZNetPeer, long, int, string, double> grant = (peer, profile, generation, reward, eventTime) =>
             grants.Add((peer, profile, generation, reward, eventTime));
         const string key = "defeated_dragon";
-        object Fight() => Activator.CreateInstance(fightType, All, null, new object[] { key, "Dragon", 120 }, null);
+        object Fight() => Activator.CreateInstance(fightType, All, null, new object[] { key, "Dragon" }, null);
         object Call(object fight, string method, params object[] args) => fightType.GetMethod(method, All).Invoke(fight, args);
         object first = Fight(), other = Fight();
         void Hit(object fight, ZNetPeer peer, long profile, double time, int generation = 0) =>
@@ -418,8 +445,8 @@ internal static class Program
         Check("boss authorizes its own native reward only",
             (bool)Call(first, "AllowsKey", key) && !(bool)Call(first, "AllowsKey", "defeated_queen"));
         Hit(first, a, 10, 1);
-        Hit(first, a, 10, 20);
-        Hit(first, b, 20, 19.99);
+        Hit(first, a, 10, 80);
+        Hit(first, b, 20, 79.99);
         Hit(other, b, 21, 140);
         Hit(first, a, 11, 140);
         Hit(first, null, 90, 140);
@@ -436,7 +463,7 @@ internal static class Program
         Check("duplicate death key cannot start another distribution", Reward(first, 141) == null);
         Call(first, "Prune", 143d);
         Call(first, "Confirm", grant);
-        Check("exact window plus report allowance, refresh, boss identity, proximity, session and character separation",
+        Check("a refreshed report at 61s qualifies but 61.01s, a different boss or a reconnected session do not",
             grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d) }));
         Check("late hit is bounded to a verified former owner",
             (bool)Call(first, "AcceptsHit", 100L, 0L, 142d)
@@ -447,8 +474,9 @@ internal static class Program
         Call(first, "Confirm", grant);
         Check("in-flight hit after destruction is delivered once with the original event time",
             grants.SequenceEqual(new[] { (a, 10L, 0, key, 1141d), (b, 22L, 0, key, 1141d) }));
-        Check("finished and abandoned fights expire", (bool)Call(first, "Expired", 147d)
-            && !(bool)Call(other, "Expired", 261d) && (bool)Call(other, "Expired", 261.01));
+        Check("finished fights use network grace and idle fights retain the full 60s plus 1s allowance",
+            (bool)Call(first, "Expired", 147d) && !(bool)Call(other, "Expired", 201d)
+            && (bool)Call(other, "Expired", 201.01));
         Hit(other, null, 90, 199);
         var local = Reward(other, 200);
         local.Add((null, 90, 0));
@@ -460,6 +488,14 @@ internal static class Program
         Check("destroying a boss without a confirmed death notice grants nothing", grants.Count == 3);
 
         grants.Clear();
+        object departed = Fight();
+        Hit(departed, a, 10, 240);
+        Reward(departed, 250);
+        Call(departed, "Confirm", grant);
+        Hit(departed, a, 10, 251);
+        Check("no damage candidates at death blocks both recorded and delayed hits but preserves the world defeat",
+            grants.Count == 0 && (string)Call(departed, "get_ConfirmedBossKey") == key);
+
         object acrossRebirth = Fight();
         Hit(acrossRebirth, a, 10, 300, 1);
         Hit(acrossRebirth, b, 20, 300, 1);
@@ -550,14 +586,17 @@ internal static class Program
                     && NativeQueryCount == (shared ? 0 : 1) && result == !shared);
             }
 
+            MethodInfo setPrefabs = index.GetMethod("SetPrefabKeys", All);
+            setPrefabs.Invoke(null, new object[] { new[] { "defeated_coah_astronikus", "defeated_asmodeus",
+                "Slain_Custom", "coah_treasure_gen", "ynw_pov_defeated_fader", "NoMap", "quest_counter 2" } });
             foreach ((string key, string canonical) in new[]
                      {
                          (" DeFeAtEd_EiKtHyR ", "defeated_eikthyr"),
                          ("defeated_coah_astronikus", "defeated_coah_astronikus"),
-                         ("coah_treasure_gen_custom", "coah_treasure_gen_custom"),
-                         ("coah_boss_extra", "coah_boss_extra"),
-                         ("YNW_Verification_Custom", "YNW_Verification_Custom"),
-                         ("ynw_verification_custom", "YNW_Verification_Custom")
+                         ("DEFEATED_ASMODEUS", "defeated_asmodeus"),
+                         ("slain_custom", "Slain_Custom"),
+                         ("hildir1", "Hildir1"),
+                         ("lastbossgate_open", "LastBossGate_Open")
                      })
             {
                 foreach (bool nativeValue in new[] { false, true })
@@ -592,6 +631,45 @@ internal static class Program
                 (ExactMethod(writer, "ObserveGlobalKey", typeof(string)),
                     typeof(Program).GetMethod(nameof(ObserveQueryStub), All)))
                 .CreateDelegate(typeof(Func<long, string, bool>));
+            MethodInfo validate = plugin.GetType("YouAreNotWorthy.PlayerKeys", true)
+                .GetMethod("TryValidateRequestedPersonalKey", All);
+            bool Accepts(string key) => (bool)validate.Invoke(null, new object[] { key, null });
+            var prepare = ReemitForChecks(plugin.GetType("YouAreNotWorthy.YouAreNotWorthyApi", true)
+                    .GetMethod("TryPrepareKey", All),
+                (plugin.GetType("YouAreNotWorthy.YouAreNotWorthyPlugin", true).GetMethod("get_IsApiReady", All),
+                    typeof(Program).GetMethod(nameof(ApiReadyStub), All)));
+            bool ApiPersonal(string key)
+            {
+                object[] arguments = { key, null, false, null };
+                Check("API accepts valid global key: " + key, (bool)prepare.Invoke(null, arguments));
+                return (bool)arguments[2];
+            }
+            Check("API distinguishes a real creature source from a prefix match",
+                ApiPersonal("defeated_asmodeus") && !ApiPersonal("defeated_unregistered"));
+            var raid = (RandomEvent)RuntimeHelpers.GetUninitializedObject(typeof(RandomEvent));
+            raid.m_requiredGlobalKeys = new List<string> { "newmod_dungeon_generated" };
+            raid.m_notRequiredGlobalKeys = new List<string> { "newmod_other" };
+            Type raids = plugin.GetType("YouAreNotWorthy.RaidPersonalization", true);
+            bool HasPersonalRaidKey() => (bool)raids.GetMethod("HasPersonalGlobalConditions", All)
+                .Invoke(null, new object[] { raid });
+            raids.GetMethod("RegisterEventKeys", All).Invoke(null, new object[] { raid });
+            Check("raid references alone never claim unknown flags", !HasPersonalRaidKey());
+            raid.m_notRequiredGlobalKeys.Add("Slain_Custom");
+            Check("a mixed raid keeps its personal blocker", HasPersonalRaidKey());
+            Check("server recognizes a registered nonstandard defeat key", Accepts("slain_custom"));
+            foreach (string key in new[] { "defeated_not_registered", "newmod_dungeon_generated",
+                         "coah_treasure_gen_custom", "coah_boss_extra", "quest_counter", "quest_counter 2" })
+            {
+                ResetQuery(true);
+                bool result = false;
+                Check("unknown world query and write survive observation: " + key,
+                    stringPrefix(key, ref result) && !result && NativeQueryCount == 0
+                    && writePrefix(123L, key) && !Accepts(key) && stringPrefix(key, ref result));
+            }
+            setPrefabs.Invoke(null, new object[] { Array.Empty<string>() });
+            Check("a different world does not inherit a mod's defeat keys",
+                !Accepts("slain_custom") && !Accepts("defeated_asmodeus") && Accepts("defeated_eikthyr")
+                && !HasPersonalRaidKey() && !ApiPersonal("defeated_asmodeus"));
             foreach (string key in new[]
                      {
                          "coah_treasure_gen", "coah_treasure_dungeon4", "coah_treasure_castle", "coah_dungeon_key",
@@ -643,8 +721,8 @@ internal static class Program
         WorldQueryCount++;
         return key switch
         {
-            "NoMap" => RequiredWorldPresent,
-            "PassiveMobs" => BlockingWorldPresent,
+            "NoMap" or "custom_world" => RequiredWorldPresent,
+            "PassiveMobs" or "custom_block" => BlockingWorldPresent,
             _ => throw new InvalidOperationException("Unexpected shared condition: " + key)
         };
     }
@@ -694,6 +772,9 @@ internal static class Program
             ("", "", false, false, false, false, false, 0),
             ("NoMap", "PassiveMobs", false, true, false, false, false, 0),
             ("NoMap", "", true, false, true, false, false, 0),
+            ("custom_world", "custom_block", false, true, true, false, false, 0),
+            ("custom_world", "defeated_dragon", false, false, true, true, true, 0),
+            ("defeated_eikthyr", "custom_block", true, true, true, true, true, 0),
             ("defeated_eikthyr", "", false, false, false, true, true, 1),
             ("defeated_eikthyr", "", false, false, true, true, false, 1),
             ("", "defeated_dragon", false, false, false, true, true, 1),
@@ -757,11 +838,11 @@ internal static class Program
     {
         Type index = plugin.GetType("YouAreNotWorthy.ProgressionIndex", true);
         MethodInfo shared = ExactMethod(index, "IsSharedWorldKey", typeof(string));
-        foreach (string key in new[] { "defeated_queen", "defeated_fader", "defeated_frozenking", "defeated_eikthyr", "defeated_dragon", "defeated_goblinking", "defeated_gdking", "defeated_bonemass", "KilledTroll", "KilledBat", "killed_surtling", "custom_personal_key" })
+        foreach (string key in new[] { "defeated_queen", "defeated_fader", "defeated_frozenking", "defeated_eikthyr", "defeated_dragon", "defeated_goblinking", "defeated_gdking", "defeated_bonemass", "KilledTroll", "KilledBat", "killed_surtling", "Hildir3", "BossHildir1", "LastBossGate_Open", "defeated_frozenking_p3" })
             Check("personal key classification: " + key, !(bool)shared.Invoke(null, new object[] { key }));
         foreach (string key in new[] { "NonServerOption", "PlayerEvents", "activeBosses", "AshlandsOcean", "Count", "season_winter", "ResourceRate 2", "NoMap" })
             Check("shared key classification: " + key, (bool)shared.Invoke(null, new object[] { key }));
-        VerifyPathOfValheimanKeys(plugin, index, shared);
+        VerifyPathOfValheimanKeys(plugin, index, ExactMethod(index, "IsReservedWorldKey", typeof(string)));
 
         // A read-only API or YAML lookup must not choose the spelling of a future grant.
         Type[] keySignature = { typeof(string), typeof(string).MakeByRefType() };
@@ -772,9 +853,18 @@ internal static class Program
         MethodInfo registeredKey = ExactMethod(index, "TryGetCanonicalPersonalKey", keySignature);
         Check("read-only lookup leaves the key unregistered", !(bool)registeredKey.Invoke(null, lookup));
         object[] grant = { "YNW_Verifier_Unregistered", null };
-        Check("first registration sets the canonical spelling",
+        MethodInfo policy = index.GetMethod("SetUnknownKeyPolicy", All);
+        bool Shared(string key) => (bool)shared.Invoke(null, new object[] { key });
+        Check("an explicit character command does not classify a global key", Shared((string)grant[0]));
+        policy.Invoke(null, new object[] { true });
+        Check("legacy mode preserves reserved keys", Shared("coah_treasure_gen") && Shared("NoMap")
+            && Shared("ynw_pov_defeated_fader") && Shared("pov_rune_42") && Shared("test_counter 1"));
+        Check("legacy registration sets the canonical spelling",
             (bool)ExactMethod(index, "TryRegisterPersonalKey", keySignature).Invoke(null, grant)
             && (bool)registeredKey.Invoke(null, lookup) && (string)lookup[1] == (string)grant[0]);
+        policy.Invoke(null, new object[] { false });
+        Check("legacy registration cannot leak into default policy",
+            Shared((string)grant[0]) && !(bool)registeredKey.Invoke(null, lookup));
 
         Type loader = plugin.GetType("YouAreNotWorthy.ProgressionConfigLoader", true);
         string resource = plugin.GetManifestResourceNames().Single(name => name.EndsWith("progression.default.yml", StringComparison.Ordinal));
@@ -782,6 +872,25 @@ internal static class Program
         ValidateProgression(reader.ReadToEnd(), "embedded default progression");
         if (File.Exists(LocalProgressionPath))
             ValidateProgression(File.ReadAllText(LocalProgressionPath), "installed local progression");
+
+        void Configure(string yaml)
+        {
+            object[] arguments = { yaml, "policy test", null };
+            Check("policy YAML parses", (bool)loader.GetMethod("TryParseAndValidate", All).Invoke(null, arguments));
+            index.GetMethod("Configure", All).Invoke(null, new[] { arguments[2] });
+        }
+        Configure("defeatKeys:\n  - prefabs: [Wolf]\n    key: WolfVictory\nBronzeTier:\n  requiredKey: BronzeAccess\n  resources: [Bronze]\n");
+        MethodInfo locations = plugin.GetType("YouAreNotWorthy.LocationIconConfigLoader", true).GetMethod("ApplySyncedYaml", All);
+        Check("configured sources personalize keys", (bool)locations.Invoke(null, new object[] { "Vendor_BlackForest: VisitTrader" })
+            && !Shared("wolfvictory") && !Shared("BRONZEACCESS") && !Shared("visittrader"));
+        Configure("Free:\n  - Wood\n");
+        Check("progression reload preserves independent location keys",
+            Shared("WolfVictory") && Shared("BronzeAccess") && !Shared("visittrader"));
+        object[] locationLookup = { "visittrader", null };
+        Check("server location casing wins over previous local spelling",
+            (bool)locations.Invoke(null, new object[] { "Vendor_BlackForest: VISITTRADER" })
+            && (bool)registeredKey.Invoke(null, locationLookup) && (string)locationLookup[1] == "VISITTRADER");
+        Check("location removal releases its key", (bool)locations.Invoke(null, new object[] { "{}" }) && Shared("VisitTrader"));
 
         void ValidateProgression(string yaml, string source)
         {

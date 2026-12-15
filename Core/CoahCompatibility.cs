@@ -177,11 +177,8 @@ internal static class CoahCompatibility
 
     internal static void Shutdown()
     {
-        bool wasInstalled = _installed != null;
         _installed = null;
         _pendingStop = null;
-        if (wasInstalled && !BossDamageCredit.TrackDeaths)
-            BossDamageCredit.ResetWorld();
         _harmony?.UnpatchSelf();
         _harmony = null;
         Targets.Clear();

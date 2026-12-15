@@ -12,7 +12,10 @@ internal static class BossDamageCredit
 {
     private const string HitRpc = "YNW_BossDirectHitV2";
     private const string DeathRpc = "YNW_BossDefeatV2";
+    internal const int CreditSeconds = 60;
     private const double ReportInterval = 1;
+    // The last direct hit can be almost one report interval newer than its report.
+    private const double ReportWindow = CreditSeconds + ReportInterval;
     private const double NetworkGrace = 5;
     private const double ConfirmationTimeout = 120;
     private static readonly Dictionary<Character, Action<float, Character>> Listeners = new();
@@ -20,32 +23,17 @@ internal static class BossDamageCredit
     private static ZDOMan? _world;
     private static double _nextCleanup;
 
-    private static int _windowSeconds;
-    internal static bool Enabled => _windowSeconds > 0;
-    internal static bool TrackDeaths => Enabled || PoVCompatibility.Active || CoahCompatibility.Active;
     private static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
-
-    internal static void SetWindow(int seconds)
-    {
-        if (_windowSeconds == seconds)
-            return;
-        _windowSeconds = seconds;
-        ResetWorld();
-        if (TrackDeaths)
-            StartWorld();
-    }
 
     internal static void StartWorld()
     {
-        if (!TrackDeaths || !ZNetScene.instance || !ZNet.instance)
+        if (!ZNetScene.instance || !ZNet.instance)
             return;
         if (ZNet.instance.IsServer() && _world == null && ZDOMan.instance != null)
         {
             _world = ZDOMan.instance;
             _world.m_onZDODestroyed += OnDestroyed;
         }
-        if (!Enabled)
-            return;
         foreach (Character character in Character.GetAllCharacters())
             Watch(character);
     }
@@ -64,7 +52,7 @@ internal static class BossDamageCredit
 
     internal static void Watch(Character boss)
     {
-        if (!Enabled || !boss || !boss.IsBoss() || Listeners.ContainsKey(boss))
+        if (!boss || !boss.IsBoss() || Listeners.ContainsKey(boss))
             return;
         // This listener (and its history) lives only as long as this loaded boss.
         HitReports? reports = null;
@@ -132,7 +120,6 @@ internal static class BossDamageCredit
 
     internal static void Shutdown()
     {
-        _windowSeconds = 0;
         ResetWorld();
         if (!ZNet.instance)
             return;
@@ -162,7 +149,7 @@ internal static class BossDamageCredit
         {
             peer.m_rpc.Register<ZDOID, ZDOID, int>(HitRpc, (rpc, boss, attacker, generation) =>
             {
-                if (Enabled && YouAreNotWorthyPlugin.IsApiReady && IsReporter(peer, rpc))
+                if (YouAreNotWorthyPlugin.IsApiReady && IsReporter(peer, rpc))
                     ReceiveHit(peer, boss, attacker, generation);
             });
             peer.m_rpc.Register<ZDOID, string, Vector3, double>(DeathRpc, (rpc, boss, key, pos, time) =>
@@ -179,7 +166,7 @@ internal static class BossDamageCredit
     internal static bool TryReportDeath(ZDOID boss, string key, Vector3 position, double eventTime)
     {
         ZNet net = ZNet.instance;
-        if (!TrackDeaths || !net)
+        if (!net)
             return false;
         if (net.IsServer())
             return ReceiveDeath(null, boss, key, position, eventTime);
@@ -201,7 +188,7 @@ internal static class BossDamageCredit
         Character? boss = prefab ? prefab.GetComponent<Character>() : null;
         if (!boss || !boss.IsBoss())
             return null;
-        fight = new Fight(boss.m_defeatSetGlobalKey, prefab!.name, _windowSeconds);
+        fight = new Fight(boss.m_defeatSetGlobalKey, prefab!.name);
         Fights.Add(id, fight);
         return fight;
     }
@@ -250,7 +237,7 @@ internal static class BossDamageCredit
         if (bossId.IsNone() || !PlayerKeys.IsFinite(position) || !PlayerKeys.ValidTime(eventTime))
             return false;
         eventTime = Math.Min(eventTime, ZNet.instance.GetTimeSeconds());
-        Fight? fight = TrackDeaths ? FindBoss(bossId) : null;
+        Fight? fight = FindBoss(bossId);
         ZDO? boss = _world?.GetZDO(bossId);
         long sender = reporter?.m_uid ?? ZDOMan.GetSessionID();
         double now = Now;
@@ -272,9 +259,8 @@ internal static class BossDamageCredit
             // An unverified boss or a live config change never expands its radius.
             return PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime);
         }
-        var outside = fight.StartReward(canonical, sender, now, eventTime);
-        return outside == null || PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime,
-            Enabled ? (peer, id, generation) => outside.Add((peer, id, generation)) : null);
+        var candidates = fight.StartReward(canonical, sender, now, eventTime);
+        return candidates == null || PlayerKeys.TryDistributePersonalKeyAt(canonical, position, eventTime, candidates);
     }
 
     private static void OnDestroyed(ZDO zdo)
@@ -333,17 +319,16 @@ internal static class BossDamageCredit
     {
         private readonly string _nativeKey;
         private readonly string _prefab;
-        private readonly double _window;
         private readonly Dictionary<(ZNetPeer?, long, int), double> _hits = new();
         private readonly Dictionary<long, double> _formerOwners = new();
-        private readonly Dictionary<string, HashSet<(ZNetPeer?, long, int)>> _outside = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<(ZNetPeer?, long, int)>> _candidates = new(StringComparer.OrdinalIgnoreCase);
         private double _lastActivity = Now;
         private long _deathOwner;
         private double _death;
         private double _eventTime;
         private bool _confirmed;
         private bool _worldDefeatCancelled;
-        internal bool HasDeath => _outside.Count != 0;
+        internal bool HasDeath => _candidates.Count != 0;
         // Configured bonus keys and unconfirmed owner reports never advance the world.
         internal string? ConfirmedBossKey => _confirmed && !_worldDefeatCancelled && !string.IsNullOrEmpty(_nativeKey)
             && HasReward(_nativeKey) ? _nativeKey : null;
@@ -354,15 +339,13 @@ internal static class BossDamageCredit
                 _worldDefeatCancelled = true;
         }
 
-        internal Fight(string nativeKey, string prefab, int window)
+        internal Fight(string nativeKey, string prefab)
         {
             _nativeKey = nativeKey;
             _prefab = prefab;
-            // The last actual hit may be just under one report interval newer.
-            _window = window + ReportInterval;
         }
 
-        internal bool HasReward(string key) => _outside.ContainsKey(key);
+        internal bool HasReward(string key) => _candidates.ContainsKey(key);
 
         internal bool AllowsKey(string key) =>
             string.Equals(key, _nativeKey, StringComparison.OrdinalIgnoreCase)
@@ -412,7 +395,7 @@ internal static class BossDamageCredit
 
         internal HashSet<(ZNetPeer?, long, int)>? StartReward(string key, long sender, double now, double eventTime)
         {
-            if (_outside.ContainsKey(key))
+            if (_candidates.ContainsKey(key))
                 return null;
             if (!HasDeath)
             {
@@ -421,7 +404,7 @@ internal static class BossDamageCredit
                 _eventTime = eventTime;
             }
             var recipients = new HashSet<(ZNetPeer?, long, int)>();
-            _outside.Add(key, recipients);
+            _candidates.Add(key, recipients);
             return recipients;
         }
 
@@ -429,26 +412,26 @@ internal static class BossDamageCredit
         {
             _confirmed = true;
             foreach (var hit in _hits)
-                if (_death - hit.Value <= _window)
+                if (_death - hit.Value <= ReportWindow)
                     Deliver(hit.Key.Item1, hit.Key.Item2, hit.Key.Item3, grant);
         }
 
         private void Deliver(ZNetPeer? peer, long playerId, int generation, Action<ZNetPeer?, long, int, string, double> grant)
         {
-            foreach (var reward in _outside)
+            foreach (var reward in _candidates)
                 if (reward.Value.Remove((peer, playerId, generation)))
                     grant(peer, playerId, generation, reward.Key, _eventTime);
         }
 
         internal bool Expired(double now) => HasDeath
             ? now - _death > (_confirmed ? NetworkGrace : ConfirmationTimeout)
-            : now - _lastActivity > Math.Max(_window, NetworkGrace);
+            : now - _lastActivity > ReportWindow;
 
         internal void Prune(double now)
         {
             RemoveOlderThan(_formerOwners, now - NetworkGrace);
             // A pending death freezes eligibility at its own timestamp.
-            RemoveOlderThan(_hits, (HasDeath ? _death : now) - _window);
+            RemoveOlderThan(_hits, (HasDeath ? _death : now) - ReportWindow);
         }
 
         private static void RemoveOlderThan<T>(Dictionary<T, double> times, double cutoff) where T : notnull

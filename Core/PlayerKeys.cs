@@ -25,6 +25,7 @@ internal static class PlayerKeys
     private const string RpcDistributePersonalKeyAt = "YNW_DistributePersonalKeyAtV2";
     private const int MaxPersonalKeyLength = 256;
     internal const float PersonalKeyGrantRadius = 64f;
+    internal const float BossDamageHorizontalRadius = 160f;
 
     private static ZRoutedRpc? _registeredRpc;
 
@@ -316,7 +317,7 @@ internal static class PlayerKeys
     }
 
     internal static bool TryDistributePersonalKeyAt(string? personalKey, Vector3 eventPosition,
-        double eventTime, Action<ZNetPeer?, long, int>? outsideRadius = null)
+        double eventTime, HashSet<(ZNetPeer?, long, int)>? bossCandidates = null)
     {
         if (!ProgressionIndex.TryRegisterPersonalKey(personalKey, out string canonicalKey))
         {
@@ -332,13 +333,26 @@ internal static class PlayerKeys
         if (!ValidTime(eventTime))
             return false;
         eventTime = Math.Min(eventTime, net.GetTimeSeconds());
+
+        // Snapshot eligibility when the server processes the death. Confirmation and
+        // late hit reports must not move a player into or out of the candidate set.
+        void Consider(ZNetPeer? peer, long id, int generation, Vector3 position)
+        {
+            switch (GetGrantRange(position, eventPosition, bossCandidates != null))
+            {
+                case GrantRange.Nearby:
+                    Grant(peer, id, generation, canonicalKey, eventTime);
+                    break;
+                case GrantRange.BossDamage:
+                    bossCandidates!.Add((peer, id, generation));
+                    break;
+            }
+        }
+
         if (TryGetLocalServerPlayerPosition(out Vector3 localPosition)
             && PersonalKeySnapshot.TryGetPlayerZdo(Player.m_localPlayer, out ZDO local))
         {
-            if (IsWithinGrantRadius(localPosition, eventPosition))
-                Grant(null, Player.m_localPlayer.GetPlayerID(), Generation(local), canonicalKey, eventTime);
-            else
-                outsideRadius?.Invoke(null, Player.m_localPlayer.GetPlayerID(), Generation(local));
+            Consider(null, Player.m_localPlayer.GetPlayerID(), Generation(local), localPosition);
         }
 
         foreach (ZNetPeer peer in net.GetConnectedPeers())
@@ -348,16 +362,7 @@ internal static class PlayerKeys
                 continue;
             }
 
-            long id = character.GetLong(ZDOVars.s_playerID, 0L);
-            int generation = Generation(character);
-            Vector3 peerPosition = character.GetPosition();
-            if (!IsWithinGrantRadius(peerPosition, eventPosition))
-            {
-                outsideRadius?.Invoke(peer, id, generation);
-                continue;
-            }
-
-            Grant(peer, id, generation, canonicalKey, eventTime);
+            Consider(peer, character.GetLong(ZDOVars.s_playerID, 0L), Generation(character), character.GetPosition());
         }
 
         return true;
@@ -474,31 +479,45 @@ internal static class PlayerKeys
         return IsFinite(position);
     }
 
-    private static bool IsWithinGrantRadius(Vector3 playerPosition, Vector3 eventPosition)
+    private enum GrantRange : byte { None, Nearby, BossDamage }
+
+    private static GrantRange GetGrantRange(Vector3 playerPosition, Vector3 eventPosition, bool allowBossDamage)
     {
-        return IsFinite(playerPosition)
-               && IsFinite(eventPosition)
-               && Vector3.Distance(playerPosition, eventPosition) < PersonalKeyGrantRadius;
+        if (!IsFinite(playerPosition) || !IsFinite(eventPosition))
+            return GrantRange.None;
+        if (Vector3.Distance(playerPosition, eventPosition) < PersonalKeyGrantRadius)
+            return GrantRange.Nearby;
+        if (!allowBossDamage)
+            return GrantRange.None;
+
+        float dx = playerPosition.x - eventPosition.x;
+        float dz = playerPosition.z - eventPosition.z;
+        return dx * dx + dz * dz < BossDamageHorizontalRadius * BossDamageHorizontalRadius
+            ? GrantRange.BossDamage
+            : GrantRange.None;
+    }
+
+    internal static bool IsValidGrantName(string candidate)
+    {
+        if (candidate.Length == 0 || candidate.Length > MaxPersonalKeyLength)
+            return false;
+
+        foreach (char character in candidate)
+        {
+            if (char.IsControl(character))
+                return false;
+        }
+        return true;
     }
 
     internal static bool TryValidateRequestedPersonalKey(string? key, out string canonicalKey)
     {
         string candidate = (key ?? string.Empty).Trim();
-        if (candidate.Length == 0 || candidate.Length > MaxPersonalKeyLength)
+        if (!IsValidGrantName(candidate))
         {
             canonicalKey = string.Empty;
             return false;
         }
-
-        foreach (char character in candidate)
-        {
-            if (char.IsControl(character))
-            {
-                canonicalKey = string.Empty;
-                return false;
-            }
-        }
-
         return ProgressionIndex.TryRegisterPersonalKey(candidate, out canonicalKey);
     }
 

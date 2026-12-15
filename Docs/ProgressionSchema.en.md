@@ -15,20 +15,32 @@ Install the same version of YNW on the host or dedicated server and every client
 
 YNW watches the two configuration files independently. A valid edit takes effect on the server and syncs to connected clients in memory. An invalid edit leaves that file's last working rules active. On first startup, YNW can use embedded defaults if the local file is invalid. Connected players keep their own files for use outside the server session. The two reference files are reports; editing them has no effect.
 
+## Which keys are personal?
+
+The host or dedicated server controls this setting in `BepInEx/config/sighsorry.YouAreNotWorthy.cfg` and syncs it to clients.
+
+```ini
+[Progression]
+PersonalizeUnknownGlobalKeys = false
+```
+
+By default, YNW personalizes known vanilla progression keys, defeat keys declared on registered creature prefabs, and personal keys named in `progression.yml` or `locations.yml`. For example, Monstrum's Asmodeus declares `defeated_asmodeus` on its prefab. A `defeated_` prefix alone does not qualify a key.
+
+Other global keys keep their original reads and writes. A raid, spawn rule or query that mentions a key does not make it personal. Check `handling` in the server's `keys.reference.yml` after loading the world. Restart the world after changing content mods.
+
+If your server relies on YNW 1.1.7 personalizing unlisted flags, set the option to `true`. This can block other mods from saving new world records. Valued keys and reserved world records stay shared in both modes. Changing the setting does not copy, delete or convert saved keys. An unlock stored only on a character will not satisfy a world check.
+
 ## Item tiers and creature kills
 
 ### Boss damage credit
 
-The host or dedicated server syncs this setting to clients. Its default in `BepInEx/config/sighsorry.YouAreNotWorthy.cfg` is:
+Players less than **64 metres** away in three dimensions qualify without attacking.
 
-```ini
-[Progression]
-BossDamageCreditSeconds = 60
-```
+Players farther away can also qualify if they dealt direct damage to that boss in the last **60 seconds** and stayed connected on the same character. They must be **less than 160 metres away horizontally** when the boss dies. The server uses its latest player positions when it processes the death. An archer 120 metres from Moder on the map can qualify regardless of her altitude. An archer who takes a portal to a base 3 km away and stays there misses the reward.
 
-A positive value also rewards characters who recently dealt direct damage to that boss. Each attacker's first hit is reported immediately; repeat hits refresh the report at most once per second. The server allows one extra second from the last report (61 seconds at the default). An archer who hits Moder and takes a portal can still earn the key if Moder dies within the window and the archer stayed connected on the same character. Nearby support players qualify by distance alone. Set the value to `0` to use only the usual 64-metre rule.
+The 60-second window is fixed. YNW ignores any old `BossDamageCreditSeconds` entry in the server or client configuration, including `0`. The first hit is reported immediately. Repeat hits are reported at most once per second per attacker, so the server accepts a report up to 61 seconds before the kill.
 
-Credit follows the individual boss when another player takes over its simulation. A separately spawned boss or phase has its own timer for each attacker. A player's direct weapon hit counts, including the impact of an arrow. Pet attacks and later fire or poison ticks do not refresh the timer. Ordinary creature kills, offerings and other interactions keep their distance rule. Tracking starts fresh on a setting change or world restart.
+Credit follows the individual boss when another player takes over its simulation. A separately spawned boss or phase has its own timer for each attacker. A player's direct weapon hit counts, including the impact of an arrow. Pet attacks and later fire or poison ticks do not refresh the timer. Ordinary creature kills, offerings and other interactions keep their distance rule. Tracking starts fresh on a world restart.
 
 ### YAML rules
 
@@ -120,7 +132,7 @@ Run these commands in the console. For character changes, start with `ynw:keys p
 | `ynw:keys remove <SteamID64> <key>` | Remove one personal key. A later progression event can award it again. |
 | `ynw:items refresh` | Rescan the server's loaded items and update its `items.reference.yml`. |
 
-Use the spelling shown by `list`, the reference file or the mod that defines the key. Empty keys, keys containing whitespace, valued keys and shared world keys are rejected for add/remove. The server verifies the requester's admin status and the target's current connection. Character names, offline saves and crossplay identities cannot serve as targets.
+Use the spelling shown by `list`, the reference file or the mod that defines the key. Empty keys, keys containing whitespace, valued keys and reserved world keys are rejected for add/remove. Editing a character's keys does not change how YNW handles global keys of the same name. The server verifies the requester's admin status and the target's current connection. Character names, offline saves and crossplay identities cannot serve as targets.
 
 Adding or removing a key changes the same character data used by vanilla raids and other mods. YNW requests a normal profile save after a change. If saving fails, it reports a warning and the change is still present in memory.
 
@@ -155,6 +167,6 @@ Translation files are local to each client. Restart after adding, moving or rena
 | An edit appears to have no effect | Edit the host/server file. Check the log for validation errors and the reload message. Both YAML files must contain one root mapping. |
 | A tier is rejected | Check for an empty resource list in a list-form tier, a blank or missing `requiredKey` in a mapping, duplicate normalized resources, or conflicting capitalization of the same personal key. |
 | A location rule is rejected or misses its target | Use the filename `locations.yml` with exactly that casing. Use one prefab and one personal key per entry. Check for duplicate prefab names after normalization and for display tokens used in place of prefab names. |
-| A player missed a kill reward | Distance credit requires being strictly less than 64 metres away in three dimensions. For a boss kill outside that radius, check when the character last dealt direct damage, the server's damage window (default 60 seconds), and whether the same character stayed connected. Custom deaths that bypass the game's death method may need integration. |
+| A player missed a kill reward | Proximity credit requires less than 64 metres in three dimensions. For a boss kill outside that radius, check horizontal distance at death (under 160 metres), direct damage in the last 60 seconds and continuous connection on the same character. Custom deaths that bypass the game's death method may need integration. |
 | Settings came from an older release | Recreate old `locationIcons` entries in `locations.yml` using current location prefab names. YNW does not migrate a separate `ResourceMap.yml`, versioned progression schemas, old `killKeys` rules or saved character keys. Back up customized files before converting them. |
 | A restriction works in vanilla but not in a modded interaction | Check whether the other mod uses the usual equip, consume, offering, raid or spawn path. A custom path may need to call the [public integration API](../API/YouAreNotWorthyApi.cs). |

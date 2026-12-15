@@ -76,8 +76,9 @@ rewrites the installed files.
 
 With `-CoahDll`, additional cases load Children of the Ancient Heart alone
 and alongside PoV. They check both loading orders, arena and treasure reads,
-the two arena reset sites, personal Cwanytyp queries, and independent shutdown
-with distant rewards disabled. They also exercise missing patches, an unrelated
+the two arena reset sites, personal Cwanytyp queries and independent shutdown.
+Active boss encounters survive integration shutdown and clear on world reset.
+The checks also exercise missing patches, an unrelated
 rebuild, a different reset key and a change to the next altar key requirement.
 
 The harness uses HarmonyX 2.9's wrapper generation with an isolated patch
@@ -87,7 +88,7 @@ an uninitialized ZoneSystem with an in-memory key dictionary to test reads
 and leaving the scope. Plugin startup, live scope entry, networking, real
 shop transactions and world persistence still require gameplay checks.
 
-On a test server with COAH, set `BossDamageCreditSeconds = 0`. Check the
+On a test server with COAH, check the
 first and subsequent land/cargo conditions before and after the Elder and
 Bonemass. Check a blank condition and a different configured boss. Defeat
 Astronikus, restart the server and revisit the empty arena. Verify that
@@ -97,8 +98,11 @@ personal rewards and Cwanytyp eligibility separately.
 
 ## What the .NET 8 verifier checks
 
-- Boss damage credit uses the compiled server ledger with distinct peer objects,
-  character profiles and boss encounters. Checks cover the exact time boundary,
+- The compiled range check covers the strict 64 m 3D and 160 m horizontal
+  boundaries, airborne bosses, diagonals, long-distance departures, proximity-only
+  events and invalid positions. Boss damage credit uses the compiled server ledger
+  with distinct peer objects, character profiles and boss encounters. Checks cover
+  reports at 61 and 61.01 seconds before death (60 seconds plus reporting allowance),
   a refreshed hit, ownership handoff, a late hit following removal, nearby
   recipients, duplicate reports and a replacement connection. Rebirth cases
   check that distant credit requires damage in the recipient's generation,
@@ -113,7 +117,8 @@ personal rewards and Cwanytyp eligibility separately.
   1.0 spawn precheck followed by refusal when no eligible player exists.
 - Children of the Ancient Heart 1.2.4 world markers pass through both the
   `GetGlobalKey(string)` and `RPC_SetGlobalKey` prefixes without a local player.
-  Astronikus and similarly named custom keys retain personal queries. The
+  Astronikus is personal once the server registers its prefab. Unrecognized
+  flags with similar names keep the original reads and writes. The
   verifier runs the compiled YNW prefixes in isolation. Checking chest counts
   across a world save and restart requires a server running both mods.
 - PoV 4.10.1/5.0.3 world-key classification and refusal of personal registration,
@@ -127,6 +132,12 @@ personal rewards and Cwanytyp eligibility separately.
   World storage, RPC synchronization, PoV rewards and existing-save recovery
   still require game verification.
 - Global-key query routing through re-emitted IL from the built YNW prefixes.
+  The default policy covers registered defeat keys, vanilla interactions and
+  YAML requirements. Checks cover removal of a key source, a world change,
+  unknown RPC grant rejection and switching legacy personalization on and off.
+  The API and mixed raid checks confirm that a query or raid condition cannot
+  register an unknown world flag. Character commands still accept explicit
+  non-reserved literals.
   Every defined enum is checked for personal/shared routing and preservation of
   the original result on passthrough. Undefined numeric values retain the
   observed fallback. Personal string cases check canonical spelling and both
@@ -200,10 +211,20 @@ conservation, including disconnects and owner changes. The tier cases do not
 test runtime graph discovery, native prefab equality, cache invalidation,
 concurrent changes, or every cyclic graph.
 
+On a listen host and a dedicated server, have two characters hit the same boss.
+Leave one in the fight while the other takes a portal beyond 160 m. Kill the
+boss within 60 seconds and confirm that only the remaining fighter qualifies.
+Repeat with an archer 120 m away horizontally and a large height difference.
+Check both participants as the boss owner. Try a fresh config and an old one
+with `BossDamageCreditSeconds = 0`. Both should grant the archer the key.
+Repeat without a hit and after 65 seconds without another hit. In both cases
+only the 64 m proximity rule should apply.
+
 For LevelNStat, use disposable saves on a listen host and a dedicated server.
 Check YNW alone, then both mods in either load order. Have two players damage
-one boss. Rebirth one player, keep that player outside the nearby grant radius
-and kill the boss. Only the other contributor should receive distant credit.
+one boss. Rebirth one player, keep both players at least 64 m away in 3D but
+less than 160 m away horizontally and kill the boss. Only the other contributor
+should receive distant credit.
 Repeat with fresh damage after rebirth, then test nearby credit separately.
 Delay a pre-rebirth grant until after the reset and verify that it cannot
 restore a key. Reconnect and check personal unlocks, the other character's
@@ -212,7 +233,7 @@ progress and shared world keys. Repeat across a boss ownership transfer.
 During the return flight, test both immediate delivery and delivery delayed
 until landing. Neither should unlock the item. A fresh event after landing
 should unlock it. Repeat after an ordinary death without rebirth to verify
-that the original contribution still counts within the configured window.
+that the original contribution still counts within 60 seconds.
 
 The optional integration reads the mirrored LevelNStat_RebirthCount and the
 local character's LevelNStat_RebirthWorld and LevelNStat_RebirthTime. For a

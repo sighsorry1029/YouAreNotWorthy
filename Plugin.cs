@@ -18,7 +18,7 @@ namespace YouAreNotWorthy;
 public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 {
     internal const string ModName = "YouAreNotWorthy";
-    internal const string ModVersion = "1.1.7";
+    internal const string ModVersion = "1.2.0";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -38,7 +38,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
     internal static bool IsApiReady { get; private set; }
 
     private readonly Harmony _harmony = new(ModGUID);
-    private ConfigEntry<int>? _bossDamageCreditSeconds;
+    private ConfigEntry<bool>? _personalizeUnknownGlobalKeys;
     private CustomSyncedValue<string>? _syncedProgressionYaml;
     private CustomSyncedValue<string>? _syncedLocationsYaml;
     private FileSystemWatcher? _yamlWatcher;
@@ -85,15 +85,15 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
                 LocationIconConfigLoader.SyncedYamlIdentifier,
                 LocationIconConfigLoader.AppliedYaml);
             _syncedLocationsYaml.ValueChanged += ApplyEffectiveLocationsYaml;
+            DefeatKeyCatalog.Initialize(ConfigSync);
+            _personalizeUnknownGlobalKeys = Config.Bind("Progression", "PersonalizeUnknownGlobalKeys", false,
+                "Also personalize unknown value-less global keys as in YNW 1.1.7. Leave off to preserve other mods' world records. Reserved keys always stay shared. Server-synchronized.");
+            ConfigSync.AddConfigEntry(_personalizeUnknownGlobalKeys);
+            _personalizeUnknownGlobalKeys.SettingChanged += ApplyUnknownKeyPolicy;
+            ProgressionIndex.SetUnknownKeyPolicy(_personalizeUnknownGlobalKeys.Value);
 
-            Assembly assembly = Assembly.GetExecutingAssembly();
-            _bossDamageCreditSeconds = Config.Bind("Progression", "BossDamageCreditSeconds", 60,
-                new ConfigDescription("Seconds of distant boss defeat credit for direct damage. The server allows one extra second because repeated hits are reported once per second per attacker. Set to 0 for proximity grants only. Server-synchronized.",
-                    new AcceptableValueRange<int>(0, int.MaxValue)));
-            ConfigSync.AddConfigEntry(_bossDamageCreditSeconds);
-            _bossDamageCreditSeconds.SettingChanged += ApplyBossDamageCredit;
-            _harmony.PatchAll(assembly);
-            ApplyBossDamageCredit(this, EventArgs.Empty);
+            _harmony.PatchAll(Assembly.GetExecutingAssembly());
+            BossDamageCredit.StartWorld();
             PlayerKeyCommands.RegisterConsoleCommand();
             ItemReferenceCommands.RegisterConsoleCommand();
 
@@ -123,6 +123,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
     {
         PoVCompatibility.FinishPendingStop();
         CoahCompatibility.FinishPendingStop();
+        DefeatKeyCatalog.RefreshIfNeeded();
         bool isSourceOfTruth = ConfigSync.IsSourceOfTruth;
         KeyReferenceWriter.TryUpdate(isSourceOfTruth);
         ItemReferenceWriter.TryUpdate(isSourceOfTruth);
@@ -130,8 +131,11 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         BossDamageCredit.Expire();
     }
 
-    private void ApplyBossDamageCredit(object sender, EventArgs args) =>
-        BossDamageCredit.SetWindow(_bossDamageCreditSeconds?.Value ?? 0);
+    private void ApplyUnknownKeyPolicy(object sender, EventArgs args)
+    {
+        ProgressionIndex.SetUnknownKeyPolicy(_personalizeUnknownGlobalKeys?.Value ?? false);
+        RefreshKeyPolicy();
+    }
 
     private void OnDestroy()
     {
@@ -150,8 +154,9 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
 
         TryCleanup(PoVCompatibility.Shutdown, "Path of Valheiman integration");
         TryCleanup(CoahCompatibility.Shutdown, "Children of the Ancient Heart integration");
-        if (_bossDamageCreditSeconds != null)
-            _bossDamageCreditSeconds.SettingChanged -= ApplyBossDamageCredit;
+        if (_personalizeUnknownGlobalKeys != null)
+            _personalizeUnknownGlobalKeys.SettingChanged -= ApplyUnknownKeyPolicy;
+        TryCleanup(DefeatKeyCatalog.Shutdown, "defeat key catalog");
         TryCleanup(BossDamageCredit.Shutdown, "boss damage tracking");
 
         CustomSyncedValue<string>? syncedProgressionYaml = _syncedProgressionYaml;
@@ -375,6 +380,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
             return;
         }
 
+        RefreshKeyPolicy();
         _syncedLocationsYaml.AssignLocalValue(yaml);
         Log.LogInfo("locations.yml reloaded and synchronized.");
     }
@@ -460,6 +466,7 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
                 return;
             }
 
+            RefreshKeyPolicy();
             Log.LogInfo("Effective locations.yml updated from ServerSync.");
         }
         catch (Exception ex)
@@ -498,17 +505,22 @@ public sealed class YouAreNotWorthyPlugin : BaseUnityPlugin
         return status is ZNet.ConnectionStatus.Connecting or ZNet.ConnectionStatus.Connected;
     }
 
-    private static void RefreshProgressionDependents()
+    internal static void RefreshKeyPolicy()
     {
+        KeyReferenceWriter.MarkDirty();
         try
         {
             RaidPersonalization.RefreshLocalEvents();
         }
         catch (Exception ex)
         {
-            Log.LogError($"Failed to refresh local raid events after applying progression.yml: {ex}");
+            Log.LogError($"Failed to refresh local raid events after a key policy change: {ex}");
         }
+    }
 
+    private static void RefreshProgressionDependents()
+    {
+        RefreshKeyPolicy();
         try
         {
             RestrictionEvaluator.RevalidateEquipment(Player.m_localPlayer);

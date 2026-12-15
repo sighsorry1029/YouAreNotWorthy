@@ -253,14 +253,14 @@ public static class YouAreNotWorthyApi
             return false;
         }
 
-        if (ProgressionIndex.TryResolvePersonalKey(preparedKey, out string canonicalKey))
+        if (ProgressionIndex.TryResolvePersonalGlobalKey(preparedKey, out string canonicalKey))
         {
             preparedKey = canonicalKey;
             isPersonal = true;
             return true;
         }
 
-        return ProgressionIndex.IsSharedWorldKey(preparedKey);
+        return true;
     }
 
     private static bool IsInvalidKey(string key)

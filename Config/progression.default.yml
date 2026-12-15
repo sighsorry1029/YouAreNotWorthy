@@ -1,4 +1,6 @@
-# Custom personal keys awarded within 64m of a configured creature's death.
+# Players less than 64m from a creature's death earn its key, including height.
+# Players who hit a boss directly in the last 60 seconds also qualify if they
+# are less than 160m horizontally from that boss when it dies.
 # Vanilla/modded defeat global keys are personalized automatically and normally do
 # not need a duplicate defeatKeys rule.
 defeatKeys:

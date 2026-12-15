@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- YNW now leaves unknown global keys shared by default so other mods can save their world progress. Known vanilla progression keys and personal keys listed in `progression.yml` or `locations.yml` stay personal.
+- The server automatically detects defeat keys declared by registered creatures, including Monstrum's `defeated_asmodeus`, and syncs them to clients. Check `handling` in the server's `keys.reference.yml` to see how YNW treats each key.
+- If your server relied on 1.1.7 personalizing unknown flags, set `PersonalizeUnknownGlobalKeys = true` under `[Progression]` in `sighsorry.YouAreNotWorthy.cfg`. Existing character keys and world records are preserved. A key saved only on a character will not satisfy a shared world check.
+- Players less than 64 metres from a boss when it dies still earn the key without attacking. This distance includes height.
+- Direct hits in the last 60 seconds also qualify if you stay connected on the same character and are less than 160 metres horizontally from the boss when it dies. This still covers airborne bosses while excluding players who leave the fight for a distant base.
+- The 60-second window is fixed, with one extra second for hit reporting. Servers that previously set `BossDamageCreditSeconds = 0` now grant damage credit too.
+- For mod authors, `QueryLocal` and `QueryPeer` now use the same key policy. Unknown flags return `SharedPresent` or `SharedMissing` by default when world data is available.
+- Update the host or dedicated server and all clients to YNW 1.2.0 together.
+
 ## 1.1.7
 
 - Fix a treasure generation loop with Children of the Ancient Heart (COAH), tested with 1.2.4. Dedicated servers now recognize COAH's saved chest, dungeon, castle and altar progress.
